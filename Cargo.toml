@@ -7,6 +7,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+bevy = { version = "0.20", default-features = false, features = ["ui", "complex_script_segmentation", "system_font_discovery"] }
 charasprite = { path = "crates/charasprite" }
 charasprite-format = { path = "crates/format" }
 image = { version = "0.25", default-features = false, features = ["png"] }
