@@ -1,0 +1,49 @@
+(
+  id: "short-hair",
+  rig: "@charasprite/base/humanoid",
+  kind: "hair",
+  colors: {
+    "main": (group: "hair", base: "@charasprite/base/hair-brown"),
+  },
+  views: {
+    "@charasprite/base/humanoid-quarter": ByHead([
+      (
+        types: ["@charasprite/base/round"],
+        parts: [
+          (layer: "hair_front", images: {
+            "stand": {
+              Down: Sheet(path: "images/hair.png", row: 0),
+              Up: Hidden,
+              Right: Sheet(path: "images/hair.png", row: 2),
+            },
+          }),
+          (layer: "hair_back", images: {
+            "stand": {
+              Down: Hidden,
+              Up: Sheet(path: "images/hair.png", row: 1),
+              Right: Hidden,
+            },
+          }),
+        ],
+        states: {
+          "pressed": (parts: [ // under a hat
+            (layer: "hair_front", images: {
+              "stand": {
+                Down: Sheet(path: "images/hair-pressed.png", row: 0),
+                Up: Hidden,
+                Right: Sheet(path: "images/hair-pressed.png", row: 2),
+              },
+            }),
+            (layer: "hair_back", images: {
+              "stand": {
+                Down: Hidden,
+                Up: Sheet(path: "images/hair-pressed.png", row: 1),
+                Right: Hidden,
+              },
+            }),
+          ]),
+        },
+      ),
+    ]),
+  },
+)

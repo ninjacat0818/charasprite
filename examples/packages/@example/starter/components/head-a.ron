@@ -1,0 +1,22 @@
+(
+  id: "head-a",
+  rig: "@charasprite/base/humanoid",
+  kind: "head",
+  head_types: ["@charasprite/base/round"],
+  colors: {
+    "skin": (group: "skin", base: "@charasprite/base/skin-light"),
+  },
+  views: {
+    "@charasprite/base/humanoid-quarter": Common((
+      parts: [
+        (layer: "head", images: {
+          "stand": {
+            Down: Sheet(path: "images/head.png", row: 0),
+            Up: Sheet(path: "images/head.png", row: 1),
+            Right: Sheet(path: "images/head.png", row: 2),
+          },
+        }),
+      ],
+    )),
+  },
+)

@@ -7,4 +7,10 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+charasprite = { path = "crates/charasprite" }
 charasprite-format = { path = "crates/format" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"

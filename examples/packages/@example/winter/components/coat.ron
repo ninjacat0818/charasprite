@@ -1,0 +1,52 @@
+(
+  id: "coat",
+  rig: "@charasprite/base/humanoid",
+  kind: "clothes",
+  wear: (tier: "outer", regions: ["torso", "arms", "legs"]),
+  colors: {
+    "main": (group: "fabric", base: "@charasprite/base/fabric-blue"),
+  },
+  views: {
+    "@charasprite/base/humanoid-quarter": ByBody([
+      (
+        types: ["@charasprite/base/slim"],
+        parts: [
+          (layer: "clothes_front", images: {
+            "stand": {
+              Down: Sheet(path: "images/coat.png", row: 0),
+              Up: Hidden,
+              Right: Sheet(path: "images/coat.png", row: 2),
+            },
+            "sit": {
+              Down: Sheet(path: "images/coat.png", row: 3),
+              Up: Hidden,
+              Right: Sheet(path: "images/coat.png", row: 5),
+            },
+            "walk": {
+              Down: Sheet(path: "images/coat.png", row: 6),
+              Up: Hidden,
+              Right: Sheet(path: "images/coat.png", row: 8),
+            },
+          }),
+          (layer: "clothes_back", images: {
+            "stand": {
+              Down: Hidden,
+              Up: Sheet(path: "images/coat.png", row: 1),
+              Right: Hidden,
+            },
+            "sit": {
+              Down: Hidden,
+              Up: Sheet(path: "images/coat.png", row: 4),
+              Right: Hidden,
+            },
+            "walk": {
+              Down: Hidden,
+              Up: Sheet(path: "images/coat.png", row: 7),
+              Right: Hidden,
+            },
+          }),
+        ],
+      ),
+    ]),
+  },
+)

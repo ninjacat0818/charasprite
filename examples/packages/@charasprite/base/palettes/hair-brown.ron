@@ -1,0 +1,6 @@
+(
+  id: "hair-brown",
+  rig: "@charasprite/base/humanoid",
+  group: "hair",
+  colors: ["#2E1A16", "#54301F", "#7E4C2C", "#A86F40"],
+)

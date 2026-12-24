@@ -1,0 +1,42 @@
+(
+  id: "cap",
+  rig: "@charasprite/base/humanoid",
+  kind: "headwear",
+  wear: (tier: "outer", regions: ["head"]),
+  colors: {
+    "main": (group: "fabric", base: "@charasprite/base/fabric-blue"),
+  },
+  views: {
+    "@charasprite/base/humanoid-quarter": ByHead([
+      (
+        types: ["@charasprite/base/round"],
+        parts: [
+          (layer: "hat_front", images: {
+            "stand": {
+              Down: Sheet(path: "images/cap.png", row: 0),
+              Up: Hidden,
+              Right: Sheet(path: "images/cap.png", row: 2),
+            },
+          }),
+          (layer: "hat_back", images: {
+            "stand": {
+              Down: Hidden,
+              Up: Sheet(path: "images/cap.png", row: 1),
+              Right: Hidden,
+            },
+          }),
+        ],
+        covers: [
+          // use the pressed hair, or erase the top of hair that has no such art
+          (target: "hair", state: "pressed", mask: Fallback(Images({
+            "stand": {
+              Down: Sheet(path: "images/cap-mask.png", row: 0),
+              Up: Sheet(path: "images/cap-mask.png", row: 1),
+              Right: Sheet(path: "images/cap-mask.png", row: 2),
+            },
+          }))),
+        ],
+      ),
+    ]),
+  },
+)

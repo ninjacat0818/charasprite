@@ -1,0 +1,64 @@
+(
+  id: "body-a",
+  rig: "@charasprite/base/humanoid",
+  kind: "body",
+  body_types: ["@charasprite/base/slim"],
+  colors: {
+    "skin": (group: "skin", base: "@charasprite/base/skin-light"),
+  },
+  views: {
+    "@charasprite/base/humanoid-quarter": Common((
+      parts: [
+        (layer: "body", images: {
+          "stand": {
+            Down: Sheet(path: "images/body.png", row: 0),
+            Up: Sheet(path: "images/body.png", row: 1),
+            Right: Sheet(path: "images/body.png", row: 2),
+          },
+          "sit": {
+            Down: Sheet(path: "images/body.png", row: 3),
+            Up: Sheet(path: "images/body.png", row: 4),
+            Right: Sheet(path: "images/body.png", row: 5),
+          },
+          "walk": {
+            Down: Sheet(path: "images/body.png", row: 6),
+            Up: Sheet(path: "images/body.png", row: 7),
+            Right: Sheet(path: "images/body.png", row: 8),
+          },
+        }),
+      ],
+      offsets: { // the head is measured from neck, the others from anchors
+        "head": {
+          "stand": {Down: Fixed(0, 0), Up: Fixed(0, 0), Right: Fixed(0, 0)},
+          "sit": {Down: Fixed(0, 10), Up: Fixed(0, 10), Right: Fixed(0, 10)},
+          "walk": {Down: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Up: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Right: Frames([(0, 0), (0, -1), (0, 0), (0, -1)])},
+        },
+        "tail": {
+          "stand": {Down: Fixed(0, 0), Up: Fixed(0, 0), Right: Fixed(-4, 0)},
+          "sit": {Down: Fixed(0, 10), Up: Fixed(0, 10), Right: Fixed(-4, 10)},
+          "walk": {Down: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Up: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Right: Frames([(-4, 0), (-4, -1), (-4, 0), (-4, -1)])},
+        },
+        "wings": {
+          "stand": {Down: Fixed(0, 0), Up: Fixed(0, 0), Right: Fixed(-4, 0)},
+          "sit": {Down: Fixed(0, 10), Up: Fixed(0, 10), Right: Fixed(-4, 10)},
+          "walk": {Down: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Up: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Right: Frames([(-4, 0), (-4, -1), (-4, 0), (-4, -1)])},
+        },
+        "back": {
+          "stand": {Down: Fixed(0, 0), Up: Fixed(0, 0), Right: Fixed(-4, 0)},
+          "sit": {Down: Fixed(0, 10), Up: Fixed(0, 10), Right: Fixed(-4, 10)},
+          "walk": {Down: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Up: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), Right: Frames([(-4, 0), (-4, -1), (-4, 0), (-4, -1)])},
+        },
+        "right_hand": {
+          "stand": {Down: Fixed(0, 0), Up: Fixed(16, 0), Right: Fixed(8, 0)},
+          "sit": {Down: Fixed(0, 10), Up: Fixed(16, 10), Right: Fixed(8, 10)},
+          "walk": {Down: Frames([(0, -2), (0, -1), (0, 2), (0, -1)]), Up: Frames([(16, -2), (16, -1), (16, 2), (16, -1)]), Right: Frames([(6, 0), (8, -1), (10, 0), (8, -1)])},
+        },
+        "left_hand": {
+          "stand": {Down: Fixed(0, 0), Up: Fixed(-16, 0), Right: Fixed(-8, 0)},
+          "sit": {Down: Fixed(0, 10), Up: Fixed(-16, 10), Right: Fixed(-8, 10)},
+          "walk": {Down: Frames([(0, 2), (0, -1), (0, -2), (0, -1)]), Up: Frames([(-16, 2), (-16, -1), (-16, -2), (-16, -1)]), Right: Frames([(-6, 0), (-8, -1), (-10, 0), (-8, -1)])},
+        },
+      },
+    )),
+  },
+)

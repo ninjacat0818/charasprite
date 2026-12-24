@@ -1,0 +1,8 @@
+(
+  format: 1,
+  id: "@example/starter",
+  version: "0.1.0",
+  license: "CC0-1.0",
+  credits: [(name: "charasprite")],
+  requires: {"@charasprite/base": "0.1.0"},
+)

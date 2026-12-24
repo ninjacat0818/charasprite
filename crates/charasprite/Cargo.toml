@@ -5,3 +5,8 @@ edition.workspace = true
 
 [dependencies]
 charasprite-format.workspace = true
+image.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,20 @@
+(
+  format: 1,
+  rig: "@charasprite/base/humanoid",
+  packages: {
+    "@charasprite/base": "0.1.0",
+    "@example/starter": "0.1.0",
+  },
+  colors: {"skin": "@charasprite/base/skin-light"},
+  root: (component: "@example/starter/body-a", slots: {
+    "head": [(component: "@example/starter/head-a", slots: {
+      "face": [(component: "@example/starter/face-a")],
+      "hair": [(component: "@example/starter/short-hair")],
+    })],
+    "outfit": [ // innermost first
+      (component: "@example/starter/shirt"),
+      (component: "@example/starter/pants"),
+    ],
+    "right_hand": [(component: "@example/starter/sword")],
+  }),
+)
