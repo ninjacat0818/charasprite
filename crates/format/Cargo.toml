@@ -1,0 +1,6 @@
+[package]
+name = "charasprite-format"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
