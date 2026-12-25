@@ -5,14 +5,10 @@ use std::collections::BTreeSet;
 use charasprite_format::{
     AreaIndex, Art, ArtDef, ByPose, Component, Count, DataId, Direction, DirectionDef, ExtraArt,
     Frames, GridName, Kind, Mask, MaskShape, Origin, PackageId, Part, Picture, Pictures, Point,
-    Rig, Shape, Style, View, is_valid_name,
+    Rig, Shape, Style, View, file_name, is_valid_name,
 };
 
-use crate::{
-    Drawing, Drawings, Library, Problem,
-    library::{PackageData, file_name},
-    limits,
-};
+use crate::{Drawing, Drawings, Library, Problem, library::PackageData, limits};
 
 pub(crate) struct Report {
     pub errors: Vec<Problem>,

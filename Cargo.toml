@@ -10,11 +10,15 @@ edition = "2024"
 bevy = { version = "0.20", default-features = false, features = ["ui", "complex_script_segmentation", "system_font_discovery"] }
 charasprite = { path = "crates/charasprite" }
 charasprite-format = { path = "crates/format" }
+charasprite-package = { path = "crates/package" }
+flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 jsonschema = { version = "0.66", default-features = false }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize", "serialize"] }
 tempfile = "3"
 thiserror = "2"

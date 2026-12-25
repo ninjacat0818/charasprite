@@ -159,7 +159,7 @@ my-characters/
 - Only one version of each series is placed. Later versions of a series can replace earlier ones, so the latest is enough.
 
 For example, in a project whose `dependencies` has `"@alice/winter-clothes": "1.2.0"`, `component: "@alice/winter-clothes/coat"` refers to `packages/@alice/winter-clothes/1/components/coat.chara-component.yaml`.
-Characters and looks contain only IDs, never versions or the paths of packages. How packages are obtained and put in `packages/` is not defined here.
+Characters and looks contain only IDs, never versions or the paths of packages. How packages are published, and installed in `packages/`, is in [`registry.md`](registry.md).
 
 ### Loading steps
 

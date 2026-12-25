@@ -6,7 +6,9 @@
 mod art;
 mod asset;
 mod character;
+mod file;
 mod id;
+pub mod limits;
 mod map;
 mod package;
 mod references;
@@ -18,6 +20,7 @@ mod view;
 pub use art::*;
 pub use asset::*;
 pub use character::*;
+pub use file::*;
 pub use id::*;
 pub use map::Map;
 pub use package::*;

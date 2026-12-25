@@ -1,0 +1,14 @@
+[package]
+name = "charasprite-package"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+charasprite-format.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

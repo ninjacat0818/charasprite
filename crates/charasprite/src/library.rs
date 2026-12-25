@@ -6,7 +6,7 @@ use std::{
 
 use charasprite_format::{
     Component, DataId, ExtraArt, FORMAT, GridName, Package, PackageId, Readable, References, Rig,
-    Shape, Version, View, from_str, is_valid_name,
+    Shape, Version, View, file_name, from_str, is_valid_name,
 };
 
 use crate::{
@@ -296,13 +296,6 @@ impl Reader<'_> {
         }
         pixels.into_values().collect()
     }
-}
-
-/// The name of a file in a folder of the package, such as `coat.chara-component.yaml` in `components`.
-/// The kind of data is in the name so that editors can choose a schema by it.
-pub(crate) fn file_name(folder: &str, name: &str) -> String {
-    let data = folder.strip_suffix('s').unwrap_or(folder);
-    format!("{name}.chara-{data}.yaml")
 }
 
 fn list(dir: &Path) -> std::io::Result<Vec<PathBuf>> {

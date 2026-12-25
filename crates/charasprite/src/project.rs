@@ -6,7 +6,9 @@ use std::{
     sync::Arc,
 };
 
-use charasprite_format::{CharacterDef, FORMAT, Look, ProjectDef, Readable, from_str, to_string};
+use charasprite_format::{
+    CharacterDef, FORMAT, Look, ProjectDef, Readable, from_str, is_reserved_name, to_string,
+};
 
 use crate::{
     Character, CharacterProblem, Library, LoadError,
@@ -260,16 +262,10 @@ fn read<T: Readable>(path: &Path) -> Result<T, String> {
 
 /// Whether the text can be the first part of a file name on every platform.
 fn is_file_name(name: &str) -> bool {
-    let reserved = |name: &str| {
-        let name = name.to_ascii_uppercase();
-        let port = name.strip_prefix("COM").or(name.strip_prefix("LPT"));
-        matches!(&name[..], "CON" | "PRN" | "AUX" | "NUL")
-            || port.is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
-    };
     !name.is_empty()
         && name.len() <= 200
         && name.trim() == name
         && !name.starts_with('.')
         && !name.contains(|c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c))
-        && !reserved(name.split('.').next().unwrap_or_default())
+        && !is_reserved_name(name)
 }
