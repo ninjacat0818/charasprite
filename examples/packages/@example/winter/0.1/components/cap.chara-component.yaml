@@ -1,0 +1,35 @@
+id: cap
+rig: "@charasprite/base/humanoid"
+kind: headwear
+wear: {tier: outer, regions: [head]}
+areas:
+  1: {name: outline,   color: "#1C2748"}
+  2: {name: cloth,     color: "#4A6BA8"}
+  3: {name: highlight, color: "#7698D0"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/round"]
+      parts:
+        - layer: hat_front
+          art:
+            stand:
+              Down: {name: stand/down, at: [[13, 5]]}
+              Up: Hidden
+              Right: {name: stand/right, at: [[14, 5]]}
+        - layer: hat_back
+          art:
+            stand:
+              Down: Hidden
+              Up: {name: stand/up, at: [[14, 5]]}
+              Right: Hidden
+      covers:
+        # use the pressed hair, or erase the top of hair that has no such art
+        - target: hair
+          state: pressed
+          mask:
+            Fallback:
+              Grid:
+                stand:
+                  Down: {name: stand/down/mask, at: [[10, 1]]}
+                  Up: {name: stand/down/mask, at: [[10, 1]]}
+                  Right: {name: stand/down/mask, at: [[10, 1]]}

@@ -4,82 +4,86 @@ use std::{
 };
 
 use charasprite_format::{
-    CharacterDef, Component, Count, DataId, FORMAT, Kind, Node, PackageId, Rig, Scope, Version,
+    Area, CharacterDef, Color, Component, Count, DataId, FORMAT, Kind, Look, Map, Node, PackageId,
+    References, Rig, Usable, Version,
 };
 
-use crate::{Library, NodePath, images::limits};
+use crate::{Library, NodePath, library::found_text, limits};
 
-/// キャラクターが骨組みのルールに合わない理由。
+/// The packages that a project uses and the minimum versions required.
+pub type Dependencies = Map<PackageId, Version>;
+
+/// Why a look cannot be worn by a character.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CharacterProblem {
-    #[error("データ形式の版 {0} には未対応です")]
+    #[error("format version {0} is not supported")]
     Format(u32),
-    #[error("パッケージ `{id}` の {required} が必要ですが、{}", found_text(.found))]
+    #[error("package `{id}` {required} is required, but {}", found_text(found))]
     Package {
         id: PackageId,
         required: Version,
-        found: Option<Version>,
+        /// Versions available instead.
+        found: Vec<Version>,
     },
-    #[error("`{id}` がありません(パッケージ `{}`)", .id.package())]
+    #[error("`dependencies` in `charasprite.yaml` has no `{}`", .0.folder())]
+    Unlisted(PackageId),
+    #[error("character `{0}` does not exist")]
+    UnknownCharacter(String),
+    #[error("`components` of the character is empty")]
+    NoComponents,
+    #[error("{path}: `{id}` is not in `components` of the character")]
+    NotUsable { path: NodePath, id: DataId },
+    #[error("shared color `{name}` is fixed by the character")]
+    FixedColor { name: String },
+    #[error("`{id}` does not exist (package `{}`)", .id.package())]
     Missing { id: DataId },
-    #[error("{path}: `{id}` は別の骨組みのものです")]
+    #[error("{path}: `{id}` belongs to another rig")]
     OtherRig { path: NodePath, id: DataId },
-    #[error("根は種類 `{expected}` にします")]
+    #[error("the root must be of kind `{expected}`")]
     Root { expected: String },
-    #[error("{path}: スロット `{slot}` はありません")]
+    #[error("{path}: slot `{slot}` does not exist")]
     UnknownSlot { path: NodePath, slot: String },
-    #[error("{path}: 種類 `{kind}` はここに付けられません")]
+    #[error("{path}: kind `{kind}` cannot be attached here")]
     Rejected { path: NodePath, kind: String },
-    #[error("{path}: スロット `{slot}` の個数が合いません({found}個)")]
+    #[error("{path}: wrong number of components in slot `{slot}` ({found})")]
     Count {
         path: NodePath,
         slot: String,
         found: usize,
     },
-    #[error("{first} と {second} が、段 `{tier}` の部位 `{region}` でぶつかっています")]
+    #[error("{first} and {second} conflict at tier `{tier}`, region `{region}`")]
     Conflict {
         first: NodePath,
         second: NodePath,
         tier: String,
         region: String,
     },
-    #[error("{path}: 内側の段から順に並んでいません")]
+    #[error("{path}: not ordered from the innermost tier")]
     TierOrder { path: NodePath },
-    #[error("{path}: 色 `{name}` は、ここでは替えられません")]
+    #[error("{path}: color `{name}` cannot be changed here")]
     UnknownColor { path: NodePath, name: String },
-    #[error("全体の色 `{group}` は、この骨組みにありません")]
-    UnknownSharedColor { group: String },
-    #[error("`{palette}` は、グループ `{group}` のパレットではありません")]
-    WrongPalette { palette: DataId, group: String },
-    #[error("全体の色 `{group}` が必要です")]
-    MissingSharedColor { group: String },
-    #[error("{path}: `{art}` は、この部品の `{view}` の絵ではありません")]
+    #[error("this rig has no shared color `{name}`")]
+    UnknownSharedColor { name: String },
+    #[error("{path}: `{art}` is not art of this component for `{view}`")]
     WrongArt {
         path: NodePath,
         art: DataId,
         view: DataId,
     },
-    #[error("木が深すぎます")]
+    #[error("the tree is too deep")]
     TooDeep,
-}
-
-fn found_text(found: &Option<Version>) -> String {
-    match found {
-        Some(version) => format!("{version} があります"),
-        None => "ありません".to_owned(),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EditError {
-    #[error("`{0}` に部品がありません")]
+    #[error("there is no component at `{0}`")]
     NotFound(NodePath),
-    /// 着ようとしたものとぶつかる部品。
-    #[error("{} とぶつかります", join(.0))]
+    /// Components that conflict with the one being put on.
+    #[error("conflicts with {}", join(.0))]
     Conflict(Vec<NodePath>),
-    #[error("`{0}` は必須なので外せません")]
+    #[error("`{0}` is required and cannot be removed")]
     Required(NodePath),
-    #[error("種類が違うので差し替えられません")]
+    #[error("cannot be replaced by a different kind")]
     OtherKind,
     #[error("{}", join(.0))]
     Invalid(Vec<CharacterProblem>),
@@ -87,26 +91,58 @@ pub enum EditError {
 
 fn join<T: ToString>(items: &[T]) -> String {
     let items: Vec<_> = items.iter().map(T::to_string).collect();
-    items.join("、")
+    items.join(", ")
 }
 
-/// 骨組みのルールを満たすキャラクター。
+/// A character wearing a look, which keeps the rules of the rig and uses only the components that
+/// the character can use.
 ///
-/// 操作に失敗したときは何も変わらない。絵の有無や型の適合は確かめないので、
-/// [`Character::check_view`] で調べる。
+/// Nothing changes when an operation fails. Whether art exists and shapes match is not checked here;
+/// use [`Character::check_view`] for that.
 #[derive(Debug, Clone)]
 pub struct Character {
     library: Arc<Library>,
-    def: CharacterDef,
+    dependencies: Arc<Dependencies>,
+    /// The references have their series.
+    def: Arc<CharacterDef>,
+    look: Look,
+    /// The rig of the root component. No operation changes it.
+    rig: DataId,
 }
 
 impl Character {
-    pub fn new(library: Arc<Library>, def: CharacterDef) -> Result<Self, Vec<CharacterProblem>> {
-        let problems = validate(&library, &def);
-        if problems.is_empty() {
-            Ok(Character { library, def })
-        } else {
-            Err(problems)
+    /// The versions of the references are determined by the `dependencies` of the project.
+    /// Usually called through [`Project::open`] or [`Project::wear`].
+    ///
+    /// [`Project::open`]: crate::Project::open
+    /// [`Project::wear`]: crate::Project::wear
+    pub fn new(
+        library: Arc<Library>,
+        dependencies: Arc<Dependencies>,
+        mut def: CharacterDef,
+        mut look: Look,
+    ) -> Result<Self, Vec<CharacterProblem>> {
+        set_series(&mut def, &dependencies);
+        set_series(&mut look, &dependencies);
+        let mut problems = check_def(&library, &dependencies, &def);
+        if def.format != FORMAT || def.components.is_empty() {
+            return Err(problems);
+        }
+        for problem in validate(&library, &dependencies, &def, &look) {
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+        let root = library.component(&look.root.component);
+        match root.map(|root| root.rig.clone()) {
+            Some(rig) if problems.is_empty() => Ok(Character {
+                library,
+                dependencies,
+                def: Arc::new(def),
+                look,
+                rig,
+            }),
+            _ => Err(problems),
         }
     }
 
@@ -114,61 +150,104 @@ impl Character {
         &self.library
     }
 
+    /// What it can wear.
     pub fn def(&self) -> &CharacterDef {
         &self.def
     }
 
-    /// 保存するデータ。使ったパッケージと版を記録する。
-    pub fn to_def(&self) -> CharacterDef {
-        let mut used = BTreeSet::from([self.def.rig.package()]);
-        used.extend(self.def.colors.values().map(DataId::package));
-        let mut nodes = vec![&self.def.root];
-        while let Some(node) = nodes.pop() {
-            used.insert(node.component.package());
-            used.extend(node.colors.values().map(DataId::package));
-            let arts = node.arts.iter().flat_map(|(view, art)| [view, art]);
-            used.extend(arts.map(DataId::package));
-            nodes.extend(node.slots.values().flatten());
-        }
-        let packages = used.into_iter().filter_map(|id| {
-            let package = self.library.package(id)?;
-            Some((id.clone(), package.manifest.version))
+    /// What it wears.
+    pub fn look(&self) -> &Look {
+        &self.look
+    }
+
+    /// The rig, which is that of the root component.
+    pub fn rig(&self) -> &DataId {
+        &self.rig
+    }
+
+    /// The look to save.
+    pub fn to_look(&self) -> Look {
+        let mut look = self.look.clone();
+        look.each_package(&mut |id| *id = id.without_series());
+        look
+    }
+
+    /// The components of its rig that it can use.
+    pub fn usable(&self) -> impl Iterator<Item = (DataId, &Component)> {
+        let packages = self.library.packages().iter();
+        packages.flat_map(move |(id, data)| {
+            let components = data.components.values();
+            components
+                .filter(|component| component.rig == self.rig)
+                .filter_map(|component| Some((id.data(&component.id)?, component)))
+                .filter(|(id, _)| can_use(&self.def, id))
+        })
+    }
+
+    /// Determines the series of an ID made from text. An ID that has one is returned as is.
+    ///
+    /// It is the one in the `dependencies` of the project. For a package that is not there, it is the
+    /// newest one that depends on the same rig.
+    pub fn resolve(&self, id: &DataId) -> DataId {
+        let mut id = id.clone();
+        self.bind(&mut id);
+        id
+    }
+
+    fn bind(&self, data: &mut impl References) {
+        let rig = self.rig.package();
+        let fits = |id: &&PackageId| {
+            let package = self.library.package(id);
+            let version = package.and_then(|p| p.manifest.dependencies.get(&rig.without_series()));
+            *id == rig || version.map(|v| v.series()) == rig.series()
+        };
+        data.each_package(&mut |id| {
+            if id.series().is_some() {
+                return;
+            }
+            if let Some(version) = self.dependencies.get(id) {
+                *id = id.at(version.series());
+                return;
+            }
+            let loaded = || self.library.series_of(id).rev();
+            let found = loaded().find(fits).or_else(|| loaded().next()).cloned();
+            if let Some(found) = found {
+                *id = found;
+            }
         });
-        CharacterDef {
-            packages: packages.collect(),
-            ..self.def.clone()
-        }
     }
 
     pub fn get(&self, path: &NodePath) -> Option<&Node> {
-        path.0.iter().try_fold(&self.def.root, |node, (slot, i)| {
+        path.0.iter().try_fold(&self.look.root, |node, (slot, i)| {
             node.slots.get(slot)?.get(*i)
         })
     }
 
-    /// 段に合う位置へ着せる。同じ段なら一番外側にする。付けた位置を返す。
+    /// Puts it on at the position for its tier, outermost within the same tier. Returns the position.
     pub fn attach(
         &mut self,
         parent: &NodePath,
         slot: &str,
-        node: Node,
+        mut node: Node,
     ) -> Result<NodePath, EditError> {
+        self.bind(&mut node);
         let index = self.place(parent, slot, &node)?;
         self.insert(parent, slot, index, node)
     }
 
-    /// ぶつかる服を脱がせて着せる。付けた位置と、脱がせた服を返す。
+    /// Puts it on after taking off what conflicts. Returns the position and what was taken off.
     pub fn wear(
         &mut self,
         parent: &NodePath,
         slot: &str,
-        node: Node,
+        mut node: Node,
     ) -> Result<(NodePath, Vec<Node>), EditError> {
+        self.bind(&mut node);
         let mut next = self.clone();
         let mut removed = Vec::new();
-        // 後ろから外せば、残りの番号は変わらない
+        // Removing from the back keeps the remaining indices unchanged
         for path in self.conflicts(parent, &node)?.into_iter().rev() {
-            removed.push(take(&mut next.def, &path)?);
+            removed.push(take(&mut next.look, &path)?);
         }
         removed.reverse();
         let path = next.attach(parent, slot, node)?;
@@ -176,11 +255,11 @@ impl Character {
         Ok((path, removed))
     }
 
-    /// 子ごと外す。
+    /// Removes it together with its children.
     pub fn detach(&mut self, path: &NodePath) -> Result<Node, EditError> {
-        let mut def = self.def.clone();
-        let node = take(&mut def, path)?;
-        if let Err(problems) = self.commit(def) {
+        let mut look = self.look.clone();
+        let node = take(&mut look, path)?;
+        if let Err(problems) = self.commit(look) {
             let count = |p: &CharacterProblem| matches!(p, CharacterProblem::Count { .. });
             return Err(if problems.iter().any(count) {
                 EditError::Required(path.clone())
@@ -191,21 +270,22 @@ impl Character {
         Ok(node)
     }
 
-    /// 位置を指定して付ける。
+    /// Attaches it at the given position.
     pub fn insert(
         &mut self,
         parent: &NodePath,
         slot: &str,
         index: usize,
-        node: Node,
+        mut node: Node,
     ) -> Result<NodePath, EditError> {
+        self.bind(&mut node);
         let conflicts = self.conflicts(parent, &node)?;
         if !conflicts.is_empty() {
             return Err(EditError::Conflict(conflicts));
         }
         let path = parent.child(slot, index);
-        self.edit(|def| {
-            let slots = &mut get_mut(def, parent)?.slots;
+        self.edit(|look| {
+            let slots = &mut get_mut(look, parent)?.slots;
             let nodes = slots.entry(slot.to_owned()).or_default();
             if index > nodes.len() {
                 return Err(EditError::NotFound(path.clone()));
@@ -216,13 +296,13 @@ impl Character {
         Ok(path)
     }
 
-    /// 同じスロットの中で位置を変える。
+    /// Moves it within the same slot.
     pub fn reorder(&mut self, path: &NodePath, index: usize) -> Result<NodePath, EditError> {
         let missing = || EditError::NotFound(path.clone());
         let (parent, slot, _) = path.split_last().ok_or_else(missing)?;
-        self.edit(|def| {
-            let node = take(def, path)?;
-            let slots = &mut get_mut(def, &parent)?.slots;
+        self.edit(|look| {
+            let node = take(look, path)?;
+            let slots = &mut get_mut(look, &parent)?.slots;
             let nodes = slots.entry(slot.to_owned()).or_default();
             if index > nodes.len() {
                 return Err(EditError::NotFound(parent.child(slot, index)));
@@ -233,8 +313,9 @@ impl Character {
         Ok(parent.child(slot, index))
     }
 
-    /// 同じ種類に差し替える。子と、名前もグループも同じ色を引き継ぐ。
+    /// Replaces it with one of the same kind. Keeps the children, and the colors whose names the new one also has.
     pub fn replace(&mut self, path: &NodePath, component: DataId) -> Result<(), EditError> {
+        let component = self.resolve(&component);
         let old = self
             .get(path)
             .ok_or_else(|| EditError::NotFound(path.clone()))?;
@@ -243,15 +324,9 @@ impl Character {
         if old.kind != new.kind || old.rig != new.rig {
             return Err(EditError::OtherKind);
         }
-        let group = |c: &Component, name: &str| c.colors.get(name).map(|c| c.group.clone());
-        let kept: BTreeSet<String> = old
-            .colors
-            .keys()
-            .filter(|name| group(old, name) == group(new, name))
-            .cloned()
-            .collect();
-        self.edit(|def| {
-            let node = get_mut(def, path)?;
+        let kept: BTreeSet<String> = own_colors(new).map(str::to_owned).collect();
+        self.edit(|look| {
+            let node = get_mut(look, path)?;
             node.component = component;
             node.colors.retain(|name, _| kept.contains(name));
             node.arts.clear();
@@ -259,45 +334,72 @@ impl Character {
         })
     }
 
+    /// Changes the color of an area.
     pub fn set_color(
         &mut self,
         path: &NodePath,
         name: &str,
-        palette: DataId,
+        color: Color,
     ) -> Result<(), EditError> {
-        self.edit(|def| {
-            let colors = &mut get_mut(def, path)?.colors;
-            colors.insert(name.to_owned(), palette);
+        self.edit(|look| {
+            let colors = &mut get_mut(look, path)?.colors;
+            colors.insert(name.to_owned(), color);
             Ok(())
         })
     }
 
     pub fn reset_color(&mut self, path: &NodePath, name: &str) -> Result<(), EditError> {
-        self.edit(|def| {
-            get_mut(def, path)?.colors.remove(name);
+        self.edit(|look| {
+            get_mut(look, path)?.colors.remove(name);
             Ok(())
         })
     }
 
-    /// 肌など、全体の色を替える。
-    pub fn set_shared_color(&mut self, group: &str, palette: DataId) -> Result<(), EditError> {
-        self.edit(|def| {
-            def.colors.insert(group.to_owned(), palette);
+    /// Changes a color shared by the whole character, such as skin.
+    pub fn set_shared_color(&mut self, name: &str, color: Color) -> Result<(), EditError> {
+        self.edit(|look| {
+            look.colors.insert(name.to_owned(), color);
             Ok(())
         })
     }
 
-    /// あるビューで使う追加の絵を選ぶ。
+    /// Returns a shared color to the one defined by the rig.
+    pub fn reset_shared_color(&mut self, name: &str) -> Result<(), EditError> {
+        self.edit(|look| {
+            look.colors.remove(name);
+            Ok(())
+        })
+    }
+
+    /// The color of a shared color of the rig.
+    pub fn shared_color(&self, name: &str) -> Option<Color> {
+        let rig = self.library.rig(&self.rig)?;
+        let default = rig.shared_colors.get(name)?;
+        let chosen = self.def.colors.get(name).or(self.look.colors.get(name));
+        Some(*chosen.unwrap_or(default))
+    }
+
+    /// The color of an area of a component in this character.
+    pub fn area_color(&self, node: &Node, area: &Area) -> Option<Color> {
+        match &area.shared {
+            Some(name) => self.shared_color(name),
+            None => node.colors.get(&area.name).copied().or(area.color),
+        }
+    }
+
+    /// Chooses the extra art to use in a view.
     pub fn set_art(&mut self, path: &NodePath, view: DataId, art: DataId) -> Result<(), EditError> {
-        self.edit(|def| {
-            get_mut(def, path)?.arts.insert(view, art);
+        let (view, art) = (self.resolve(&view), self.resolve(&art));
+        self.edit(|look| {
+            get_mut(look, path)?.arts.insert(view, art);
             Ok(())
         })
     }
 
     pub fn reset_art(&mut self, path: &NodePath, view: &DataId) -> Result<(), EditError> {
-        self.edit(|def| {
-            get_mut(def, path)?.arts.remove(view);
+        let view = &self.resolve(view);
+        self.edit(|look| {
+            get_mut(look, path)?.arts.remove(view);
             Ok(())
         })
     }
@@ -310,26 +412,24 @@ impl Character {
 
     fn edit(
         &mut self,
-        change: impl FnOnce(&mut CharacterDef) -> Result<(), EditError>,
+        change: impl FnOnce(&mut Look) -> Result<(), EditError>,
     ) -> Result<(), EditError> {
-        let mut def = self.def.clone();
-        change(&mut def)?;
-        self.commit(def).map_err(EditError::Invalid)
+        let mut look = self.look.clone();
+        change(&mut look)?;
+        self.commit(look).map_err(EditError::Invalid)
     }
 
-    fn commit(&mut self, mut def: CharacterDef) -> Result<(), Vec<CharacterProblem>> {
-        // 必要なパッケージの記録は、保存時に作り直す
-        def.packages.clear();
-        let problems = validate(&self.library, &def);
+    fn commit(&mut self, look: Look) -> Result<(), Vec<CharacterProblem>> {
+        let problems = validate(&self.library, &self.dependencies, &self.def, &look);
         if problems.is_empty() {
-            self.def = def;
+            self.look = look;
             Ok(())
         } else {
             Err(problems)
         }
     }
 
-    /// 段に合う位置。
+    /// The position for the tier.
     fn place(&self, parent: &NodePath, slot: &str, node: &Node) -> Result<usize, EditError> {
         let owner = self
             .get(parent)
@@ -366,21 +466,106 @@ impl Character {
     }
 }
 
-fn get_mut<'a>(def: &'a mut CharacterDef, path: &NodePath) -> Result<&'a mut Node, EditError> {
+/// Determines the series of the references. Leaves those not in `dependencies` undetermined.
+fn set_series(data: &mut impl References, dependencies: &Dependencies) {
+    data.each_package(&mut |id| {
+        *id = id.without_series();
+        if let Some(version) = dependencies.get(id) {
+            *id = id.at(version.series());
+        }
+    });
+}
+
+fn can_use(def: &CharacterDef, component: &DataId) -> bool {
+    def.components
+        .iter()
+        .any(|usable| usable.contains(component))
+}
+
+/// Problems of one package in the `dependencies` of the project.
+pub(crate) fn check_dependency(
+    library: &Library,
+    id: &PackageId,
+    required: Version,
+) -> Option<CharacterProblem> {
+    let version = library.version(&id.at(required.series()));
+    (!version.is_some_and(|v| v.satisfies(required))).then(|| CharacterProblem::Package {
+        id: id.without_series(),
+        required,
+        found: library.versions(id),
+    })
+}
+
+/// Checks that every referenced package is in `dependencies` and present.
+fn check_packages(
+    library: &Library,
+    dependencies: &Dependencies,
+    mut data: impl References,
+) -> Vec<CharacterProblem> {
+    let mut used = BTreeSet::new();
+    data.each_package(&mut |id| {
+        used.insert(id.clone());
+    });
+    let problems = used.into_iter().filter_map(|id| {
+        let required = dependencies.get(&id.without_series());
+        match required.filter(|required| id.series() == Some(required.series())) {
+            Some(required) => check_dependency(library, &id, *required),
+            None => Some(CharacterProblem::Unlisted(id)),
+        }
+    });
+    problems.collect()
+}
+
+/// Checks what does not depend on the look.
+fn check_def(
+    library: &Library,
+    dependencies: &Dependencies,
+    def: &CharacterDef,
+) -> Vec<CharacterProblem> {
+    if def.format != FORMAT {
+        return vec![CharacterProblem::Format(def.format)];
+    }
+    if def.components.is_empty() {
+        return vec![CharacterProblem::NoComponents];
+    }
+    let mut problems = check_packages(library, dependencies, def.clone());
+    for usable in &def.components {
+        if let Usable::Component(id) = usable
+            && library.package(id.package()).is_some()
+            && library.component(id).is_none()
+        {
+            problems.push(CharacterProblem::Missing { id: id.clone() });
+        }
+    }
+    problems
+}
+
+/// Same as [`check_def`], for a definition as it is in the file.
+pub(crate) fn check_file(
+    library: &Library,
+    dependencies: &Dependencies,
+    def: &CharacterDef,
+) -> Vec<CharacterProblem> {
+    let mut def = def.clone();
+    set_series(&mut def, dependencies);
+    check_def(library, dependencies, &def)
+}
+
+fn get_mut<'a>(look: &'a mut Look, path: &NodePath) -> Result<&'a mut Node, EditError> {
     path.0
         .iter()
-        .try_fold(&mut def.root, |node, (slot, i)| {
+        .try_fold(&mut look.root, |node, (slot, i)| {
             node.slots.get_mut(slot)?.get_mut(*i)
         })
         .ok_or_else(|| EditError::NotFound(path.clone()))
 }
 
-fn take(def: &mut CharacterDef, path: &NodePath) -> Result<Node, EditError> {
+fn take(look: &mut Look, path: &NodePath) -> Result<Node, EditError> {
     let missing = || EditError::NotFound(path.clone());
     let (parent, slot, index) = path
         .split_last()
         .ok_or_else(|| EditError::Required(path.clone()))?;
-    let slots = &mut get_mut(def, &parent)?.slots;
+    let slots = &mut get_mut(look, &parent)?.slots;
     let nodes = slots.get_mut(slot).ok_or_else(missing)?;
     if index >= nodes.len() {
         return Err(missing());
@@ -392,73 +577,78 @@ fn take(def: &mut CharacterDef, path: &NodePath) -> Result<Node, EditError> {
     Ok(node)
 }
 
-/// 段の番号。小さいほど内側。着るものでなければ `None`。
+/// Names of the areas whose colors can be changed per component.
+fn own_colors(component: &Component) -> impl Iterator<Item = &str> {
+    let areas = component.areas.values();
+    areas
+        .filter(|area| area.shared.is_none())
+        .map(|area| area.name.as_str())
+}
+
+/// Index of the tier, smaller for inner ones. `None` if it is not wearable.
 pub(crate) fn tier_of(library: &Library, component: &Component) -> Option<usize> {
     let tier = &component.wear.as_ref()?.tier;
     let rig = library.rig(&component.rig)?;
     rig.wear.tiers.iter().position(|t| t == tier)
 }
 
-fn validate(library: &Library, def: &CharacterDef) -> Vec<CharacterProblem> {
-    let mut problems = Vec::new();
-    if def.format != FORMAT {
-        return vec![CharacterProblem::Format(def.format)];
+fn validate(
+    library: &Library,
+    dependencies: &Dependencies,
+    def: &CharacterDef,
+    look: &Look,
+) -> Vec<CharacterProblem> {
+    if look.format != FORMAT {
+        return vec![CharacterProblem::Format(look.format)];
     }
-    for (id, required) in &def.packages {
-        let found = library.package(id).map(|p| p.manifest.version);
-        if !found.is_some_and(|v| v.satisfies(*required)) {
-            problems.push(CharacterProblem::Package {
-                id: id.clone(),
-                required: *required,
-                found,
-            });
-        }
-    }
+    let problems = check_packages(library, dependencies, look.clone());
+    let root = library.component(&look.root.component);
+    let rig_id = root.map(|root| &root.rig);
     let mut check = NodeCheck {
         library,
         def,
-        rig: library.rig(&def.rig),
+        rig_id,
+        rig: rig_id.and_then(|id| library.rig(id)),
         problems,
-        shared: BTreeSet::new(),
     };
-    if check.rig.is_none() {
-        check.missing(&def.rig);
-    }
-    let kind = check.node(&def.root, &NodePath::root());
+    let kind = check.node(&look.root, &NodePath::root());
     if let (Some(rig), Some(kind)) = (check.rig, kind)
         && rig.root != kind
     {
         let expected = rig.root.clone();
         check.problems.push(CharacterProblem::Root { expected });
     }
-    for (group, palette) in &def.colors {
-        if let Some(rig) = check.rig
-            && rig.color_groups.get(group).map(|g| g.scope) != Some(Scope::Character)
+    for name in look.colors.keys().filter(|n| def.colors.contains_key(*n)) {
+        let name = name.clone();
+        check.problems.push(CharacterProblem::FixedColor { name });
+    }
+    for name in def.colors.keys().chain(look.colors.keys()) {
+        if check
+            .rig
+            .is_some_and(|rig| !rig.shared_colors.contains_key(name))
         {
-            let group = group.clone();
+            let name = name.clone();
             check
                 .problems
-                .push(CharacterProblem::UnknownSharedColor { group });
-        }
-        check.palette(palette, group);
-    }
-    for group in std::mem::take(&mut check.shared) {
-        if !def.colors.contains_key(&group) {
-            check
-                .problems
-                .push(CharacterProblem::MissingSharedColor { group });
+                .push(CharacterProblem::UnknownSharedColor { name });
         }
     }
-    check.problems
+    let mut problems = check.problems;
+    // If the version is undetermined, not being found is natural, so do not repeat it
+    problems.retain(|problem| match problem {
+        CharacterProblem::Missing { id } => id.package().series().is_some(),
+        _ => true,
+    });
+    problems
 }
 
 struct NodeCheck<'a> {
     library: &'a Library,
     def: &'a CharacterDef,
+    /// `None` if the root component is missing. What depends on the rig is then not checked.
+    rig_id: Option<&'a DataId>,
     rig: Option<&'a Rig>,
     problems: Vec<CharacterProblem>,
-    /// 使われている `scope: Character` のグループ。
-    shared: BTreeSet<String>,
 }
 
 impl<'a> NodeCheck<'a> {
@@ -469,20 +659,7 @@ impl<'a> NodeCheck<'a> {
         }
     }
 
-    fn palette(&mut self, id: &DataId, group: &str) {
-        match self.library.palette(id) {
-            None => self.missing(id),
-            Some(palette) if palette.group != group || palette.rig != self.def.rig => {
-                self.problems.push(CharacterProblem::WrongPalette {
-                    palette: id.clone(),
-                    group: group.to_owned(),
-                });
-            }
-            Some(_) => {}
-        }
-    }
-
-    /// 部品とその子を調べ、種類を返す。
+    /// Checks a component and its children, and returns its kind.
     fn node(&mut self, node: &'a Node, path: &NodePath) -> Option<&'a str> {
         if path.0.len() > limits::DEPTH {
             self.problems.push(CharacterProblem::TooDeep);
@@ -494,7 +671,7 @@ impl<'a> NodeCheck<'a> {
                 self.missing(&node.component);
                 None
             }
-            (Some(component), _) if component.rig != self.def.rig => {
+            (Some(component), _) if self.rig_id.is_some_and(|rig| component.rig != *rig) => {
                 self.problems.push(CharacterProblem::OtherRig {
                     path: path.clone(),
                     id: node.component.clone(),
@@ -502,6 +679,12 @@ impl<'a> NodeCheck<'a> {
                 None
             }
             (Some(component), rig) => {
+                if !can_use(self.def, &node.component) {
+                    self.problems.push(CharacterProblem::NotUsable {
+                        path: path.clone(),
+                        id: node.component.clone(),
+                    });
+                }
                 self.colors(node, component, path);
                 rig.and_then(|rig| rig.kinds.get(&component.kind))
             }
@@ -519,7 +702,7 @@ impl<'a> NodeCheck<'a> {
                 Some(_) => {}
             }
         }
-        // 部品がなくても、足りないものをまとめて報告できるよう、子まで調べる
+        // Check the children even without the component, so that everything missing is reported together
         for (slot, children) in &node.slots {
             for (i, child) in children.iter().enumerate() {
                 let path = path.child(slot, i);
@@ -542,25 +725,12 @@ impl<'a> NodeCheck<'a> {
     }
 
     fn colors(&mut self, node: &Node, component: &Component, path: &NodePath) {
-        let scope = |group: &str| Some(self.rig?.color_groups.get(group)?.scope);
-        let mut shared = BTreeSet::new();
-        let mut own = BTreeMap::new();
-        for (name, slot) in &component.colors {
-            if scope(&slot.group) == Some(Scope::Character) {
-                shared.insert(slot.group.clone());
-            } else {
-                own.insert(name, &slot.group);
-            }
-        }
-        self.shared.extend(shared);
-        for (name, palette) in &node.colors {
-            match own.get(name) {
-                Some(group) => self.palette(palette, group),
-                None => self.problems.push(CharacterProblem::UnknownColor {
-                    path: path.clone(),
-                    name: name.clone(),
-                }),
-            }
+        let own: BTreeSet<&str> = own_colors(component).collect();
+        for name in node.colors.keys().filter(|n| !own.contains(n.as_str())) {
+            self.problems.push(CharacterProblem::UnknownColor {
+                path: path.clone(),
+                name: name.clone(),
+            });
         }
     }
 
@@ -588,7 +758,7 @@ impl<'a> NodeCheck<'a> {
         }
     }
 
-    /// 段と占有部位の重複と、並び順を調べる。
+    /// Checks for overlaps of tier and region, and the order.
     fn worn(&mut self, node: &Node, path: &NodePath) {
         let mut taken: BTreeMap<(&str, &str), NodePath> = BTreeMap::new();
         for (slot, children) in &node.slots {

@@ -4,7 +4,7 @@ use charasprite_format::{Credit, DataId};
 
 use crate::{Character, Library, RenderError};
 
-/// 使った素材1つ分のクレジット。
+/// Credit for one asset that was used.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CreditEntry {
     pub id: DataId,
@@ -30,7 +30,7 @@ impl fmt::Display for CreditEntry {
 }
 
 impl Character {
-    /// そのビューの絵に使った素材のクレジット。
+    /// Credits for the assets used in the art of the view.
     pub fn credits(&self, view: &DataId) -> Result<Vec<CreditEntry>, RenderError> {
         let scene = self.drawable(view)?;
         let library = self.library();
@@ -51,13 +51,7 @@ impl Character {
                 }
             };
             entries.extend(entry(library, id, license.as_deref(), credits));
-            let mut others: Vec<&DataId> = placed.matched.into_iter().collect();
-            for (name, slot) in &placed.component.colors {
-                let shared = self.def().colors.get(&slot.group);
-                let own = placed.node.colors.get(name);
-                others.push(own.or(shared).unwrap_or(&slot.base));
-            }
-            for id in others {
+            if let Some(id) = placed.matched {
                 entries.extend(entry(library, id, None, &[]));
             }
         }

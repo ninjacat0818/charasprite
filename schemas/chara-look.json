@@ -1,0 +1,84 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite look",
+  "description": "`*.chara-look.yaml`: what a character wears. The rig is that of the component at `root`.",
+  "type": "object",
+  "properties": {
+    "character": {
+      "description": "Name of the character, which is its file name without `.chara.yaml`.",
+      "type": "string"
+    },
+    "colors": {
+      "description": "Shared color of the rig → color, except those that the character has.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/Color"
+      }
+    },
+    "format": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    },
+    "root": {
+      "$ref": "#/definitions/Node"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "character",
+    "root"
+  ],
+  "definitions": {
+    "Color": {
+      "description": "`#RRGGBB`",
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$"
+    },
+    "DataId": {
+      "description": "ID of data in a package: `@namespace/package/name`",
+      "type": "string",
+      "pattern": "^@[a-z0-9_-]+/[a-z0-9_-]+/[a-z0-9_-]+$"
+    },
+    "Node": {
+      "type": "object",
+      "properties": {
+        "arts": {
+          "description": "View → extra art to use.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^@[a-z0-9_-]+/[a-z0-9_-]+/[a-z0-9_-]+$": {
+              "$ref": "#/definitions/DataId"
+            }
+          }
+        },
+        "colors": {
+          "description": "Name of the area → color.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Color"
+          }
+        },
+        "component": {
+          "$ref": "#/definitions/DataId"
+        },
+        "slots": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/Node"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "component"
+      ]
+    }
+  }
+}

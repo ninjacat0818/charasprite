@@ -1,16 +1,17 @@
-//! パッケージの中身の検証。仕様書の「Validation」に対応する。
+//! Validation of package contents. Corresponds to "Validation" in the specification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use charasprite_format::{
-    Art, ArtDef, ByPose, Component, Count, DataId, Direction, DirectionDef, ExtraArt, Images, Kind,
-    Mask, Offset, Origin, OutlineType, PackageId, Palette, Part, Picture, Rig, Shape, Style, View,
+    AreaIndex, Art, ArtDef, ByPose, Component, Count, DataId, Direction, DirectionDef, ExtraArt,
+    Frames, GridName, Kind, Mask, MaskShape, Origin, PackageId, Part, Picture, Pictures, Point,
+    Rig, Shape, Style, View, is_valid_name,
 };
 
 use crate::{
-    Library, Problem,
-    images::{self, ImageCache, limits},
-    library::PackageData,
+    Drawing, Drawings, Library, Problem,
+    library::{PackageData, file_name},
+    limits,
 };
 
 pub(crate) struct Report {
@@ -18,15 +19,16 @@ pub(crate) struct Report {
     pub warnings: Vec<Problem>,
 }
 
-/// `library` に加えたばかりのパッケージを調べる。
+/// Checks a package that has just been added to `library`.
 pub(crate) fn package(library: &Library, id: &PackageId) -> Report {
-    let data = library.package(id).expect("加えたばかり");
+    let data: &PackageData = library.package(id).expect("just added");
     let mut check = Check {
         library,
         id,
-        data,
+        drawings: data.drawings("", ""),
+        used: BTreeSet::new(),
+        folder: String::new(),
         file: String::new(),
-        images: ImageCache::default(),
         report: Report {
             errors: Vec::new(),
             warnings: Vec::new(),
@@ -35,16 +37,15 @@ pub(crate) fn package(library: &Library, id: &PackageId) -> Report {
     macro_rules! each {
         ($field:ident, $method:ident) => {
             for (name, item) in &data.$field {
-                check.file = format!("{}/{name}.ron", stringify!($field));
+                check.start(data, stringify!($field), name);
                 check.$method(item);
+                check.unused();
             }
         };
     }
     each!(rigs, rig);
     each!(views, view);
-    each!(body_types, outline_type);
-    each!(head_types, head_type);
-    each!(palettes, palette);
+    each!(shapes, shape);
     each!(components, component);
     each!(arts, extra_art);
     check.report
@@ -53,22 +54,45 @@ pub(crate) fn package(library: &Library, id: &PackageId) -> Report {
 struct Check<'a> {
     library: &'a Library,
     id: &'a PackageId,
-    data: &'a PackageData,
-    /// 調べているファイル。
+    /// The drawings that belong to the file, and those used by its art.
+    drawings: &'a Drawings,
+    used: BTreeSet<(GridName, usize)>,
+    /// Folder of the drawings.
+    folder: String,
+    /// The file being checked.
     file: String,
-    images: ImageCache,
     report: Report,
 }
 
-/// 書式を付けてエラーを加える。
+/// Adds a formatted error.
 macro_rules! bad {
     ($check:expr, $($arg:tt)*) => { $check.error(format!($($arg)*)) };
 }
 
 impl<'a> Check<'a> {
+    /// Moves on to the next file.
+    fn start(&mut self, data: &'a PackageData, folder: &str, name: &str) {
+        self.drawings = data.drawings(folder, name);
+        self.used.clear();
+        self.folder = format!("{folder}/{name}");
+        self.file = format!("{folder}/{}", file_name(folder, name));
+    }
+
+    /// Warns about the drawings that the file does not use.
+    fn unused(&mut self) {
+        for (name, drawings) in self.drawings {
+            for number in 0..drawings.len() {
+                if !self.used.contains(&(name.clone(), number)) {
+                    self.file = format!("{}/{name}/{number}.pixels.txt", self.folder);
+                    self.warn("not used in the art".to_owned());
+                }
+            }
+        }
+    }
+
     fn problem(&self, message: String) -> Problem {
         Problem {
-            package: self.id.to_string(),
+            package: self.id.folder(),
             file: self.file.clone(),
             message,
         }
@@ -76,7 +100,7 @@ impl<'a> Check<'a> {
 
     fn error(&mut self, message: String) {
         let problem = self.problem(message);
-        // 同じシートを何度も使うと同じ問題が並ぶので、まとめる
+        // Similar art often has the same problem, so report it once
         if !self.report.errors.contains(&problem) {
             self.report.errors.push(problem);
         }
@@ -89,7 +113,7 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// 参照先を探す。見つからなければエラーにする。
+    /// Looks up a reference. Not finding it is an error.
     fn find<T>(
         &mut self,
         what: &str,
@@ -97,16 +121,17 @@ impl<'a> Check<'a> {
         get: impl Fn(&'a Library, &DataId) -> Option<&'a T>,
     ) -> Option<&'a T> {
         let package = id.package();
-        if package != self.id && !self.data.manifest.requires.contains_key(package) {
+        // When reading, the series can be determined only for the package itself and those in `dependencies`
+        if package.series().is_none() {
             bad!(
                 self,
-                "`{id}` を使うには、`requires` に `{package}` が必要です"
+                "`dependencies` must contain `{package}` to use `{id}`"
             );
             return None;
         }
         let found = get(self.library, id);
         if found.is_none() {
-            bad!(self, "{what} `{id}` がありません");
+            bad!(self, "{what} `{id}` does not exist");
         }
         found
     }
@@ -119,7 +144,19 @@ impl<'a> Check<'a> {
     ) {
         for name in names {
             if !known(name) {
-                bad!(self, "{what} `{name}` は定義されていません");
+                bad!(self, "{what} `{name}` is not defined");
+            }
+        }
+    }
+
+    /// Checks names where a rig, view or component defines them. Capitalized names are left to the format, such as `Down`.
+    fn names<'n>(&mut self, what: &str, names: impl IntoIterator<Item = &'n String>) {
+        for name in names {
+            if !is_valid_name(name) {
+                bad!(
+                    self,
+                    "{what} `{name}` can contain only lowercase letters, digits, `-` and `_`"
+                );
             }
         }
     }
@@ -129,74 +166,63 @@ impl<'a> Check<'a> {
         for name in names {
             let text = name.to_string();
             if !seen.insert(name) {
-                bad!(self, "{what} `{text}` が重複しています");
+                bad!(self, "duplicate {what} `{text}`");
             }
         }
     }
 
     fn rig(&mut self, rig: &Rig) {
+        self.names("pose", rig.poses.keys());
+        self.names("shared color", rig.shared_colors.keys());
+        self.names("tier", &rig.wear.tiers);
+        self.names("region", &rig.wear.regions);
+        self.names("kind", rig.kinds.keys());
+        for kind in rig.kinds.values() {
+            self.names("state", &kind.states);
+            self.names("slot", kind.slots.keys());
+        }
         match rig.poses.get(&rig.default_pose) {
-            None => bad!(
-                self,
-                "`default_pose` の `{}` がありません",
-                rig.default_pose
-            ),
+            None => bad!(self, "`default_pose` `{}` does not exist", rig.default_pose),
             Some(pose) if pose.fallback.is_some() => {
-                bad!(self, "`default_pose` には `fallback` を書けません");
+                bad!(self, "`default_pose` cannot have `fallback`");
             }
             Some(_) => {}
         }
         for (name, pose) in &rig.poses {
-            self.known("ポーズ", &pose.fallback, |n| rig.poses.contains_key(n));
+            self.known("pose", &pose.fallback, |n| rig.poses.contains_key(n));
             let mut next = pose.fallback.as_ref();
             for _ in 0..rig.poses.len() {
                 next = next.and_then(|n| rig.poses.get(n)?.fallback.as_ref());
             }
             if next.is_some() {
-                bad!(self, "ポーズ `{name}` の `fallback` が循環しています");
+                bad!(self, "`fallback` of pose `{name}` is circular");
             }
         }
-        for (name, group) in &rig.color_groups {
-            if group.size == 0 {
-                bad!(self, "色のグループ `{name}` の `size` が0です");
-            }
-        }
-        self.unique("段", rig.wear.tiers.iter());
-        self.unique("占有部位", rig.wear.regions.iter());
+        self.unique("tier", rig.wear.tiers.iter());
+        self.unique("region", rig.wear.regions.iter());
         let has_kind = |n: &str| rig.kinds.contains_key(n);
-        self.known("種類", [&rig.root], has_kind);
-        self.known("種類", &rig.head, has_kind);
+        self.known("kind", [&rig.root], has_kind);
+        self.known("kind", &rig.head, has_kind);
         for (name, kind) in &rig.kinds {
-            if kind.by_body && kind.by_head {
-                bad!(
-                    self,
-                    "種類 `{name}` に `by_body` と `by_head` を同時に指定できません"
-                );
-            }
-            if kind.by_head && rig.head.is_none() {
-                bad!(
-                    self,
-                    "`head` がないので、種類 `{name}` に `by_head` を使えません"
-                );
-            }
+            self.known("kind", &kind.fits, has_kind);
             if kind.tiers.is_some() && kind.wearable.is_none() {
                 bad!(
                     self,
-                    "種類 `{name}` は `wearable` がないので、`tiers` を使えません"
+                    "kind `{name}` cannot use `tiers` because it has no `wearable`"
                 );
             }
             let wear = &rig.wear;
-            self.known("占有部位", kind.wearable.iter().flatten(), |n| {
+            self.known("region", kind.wearable.iter().flatten(), |n| {
                 wear.regions.iter().any(|r| r == n)
             });
-            self.known("段", kind.tiers.iter().flatten(), |n| {
+            self.known("tier", kind.tiers.iter().flatten(), |n| {
                 wear.tiers.iter().any(|t| t == n)
             });
             for slot in kind.slots.values() {
-                self.known("種類", &slot.accepts, has_kind);
+                self.known("kind", &slot.accepts, has_kind);
             }
         }
-        // 必須スロットが循環していれば、いつまでも組み立て終わらない
+        // If required slots form a cycle, the character can never be completed
         let mut finite = BTreeSet::new();
         loop {
             let before = finite.len();
@@ -211,29 +237,35 @@ impl<'a> Check<'a> {
             }
         }
         for name in rig.kinds.keys().filter(|name| !finite.contains(*name)) {
-            bad!(self, "種類 `{name}` の必須スロットを満たせません");
+            bad!(self, "the required slots of kind `{name}` cannot be filled");
         }
-        // 頭を通らずに届く種類は、頭の型を選べない
-        let mut outside = BTreeSet::new();
-        let mut next = vec![&rig.root];
-        while let Some(name) = next.pop() {
-            if rig.head.as_ref() == Some(name) || !outside.insert(name) {
-                continue;
-            }
-            if let Some(kind) = rig.kinds.get(name) {
-                if kind.by_head && rig.head.is_some() {
+        // Kinds that can be reached without passing through the kind in `fits` cannot choose a shape
+        let bases: BTreeSet<_> = rig.kinds.values().filter_map(|k| k.fits.as_ref()).collect();
+        for base in bases.into_iter().filter(|base| has_kind(base)) {
+            let mut outside = BTreeSet::new();
+            let mut next = vec![&rig.root];
+            while let Some(name) = next.pop() {
+                if !outside.insert(name) {
+                    continue;
+                }
+                let Some(kind) = rig.kinds.get(name) else {
+                    continue;
+                };
+                if kind.fits.as_ref() == Some(base) {
                     bad!(
                         self,
-                        "`by_head` の種類 `{name}` を、頭の外に置けてしまいます"
+                        "kind `{name}` with `fits: {base}` could be placed outside `{base}`"
                     );
                 }
-                next.extend(kind.slots.values().flat_map(|slot| &slot.accepts));
+                if name != base {
+                    next.extend(kind.slots.values().flat_map(|slot| &slot.accepts));
+                }
             }
         }
     }
 
     fn view(&mut self, view: &View) {
-        let Some(rig) = self.find("骨組み", &view.rig, Library::rig) else {
+        let Some(rig) = self.find("rig", &view.rig, Library::rig) else {
             return;
         };
         for (name, pose) in &rig.poses {
@@ -244,48 +276,53 @@ impl<'a> Check<'a> {
             };
             let written = view.poses.contains_key(name);
             if needed && !written {
-                bad!(self, "ポーズ `{name}` がありません");
+                bad!(self, "pose `{name}` is missing");
             }
             if view.default_pose_only && !needed && written {
                 bad!(
                     self,
-                    "`default_pose_only` のビューに、ポーズ `{name}` は書けません"
+                    "a view with `default_pose_only` cannot have pose `{name}`"
                 );
             }
         }
-        self.known("種類", &view.omits, |n| rig.kinds.contains_key(n));
-        self.unique("`omits` の種類", view.omits.iter());
+        self.known("kind", &view.omits, |n| rig.kinds.contains_key(n));
+        self.unique("kind in `omits`", view.omits.iter());
         for name in &view.omits {
             if *name == rig.root || rig.head.as_ref() == Some(name) {
-                bad!(self, "根と頭の種類 `{name}` は、`omits` に書けません");
+                bad!(
+                    self,
+                    "`omits` cannot contain the root or head kind `{name}`"
+                );
             }
         }
-        self.known("ポーズ", view.poses.keys(), |n| {
-            rig.poses.contains_key(n)
-        });
+        self.known("pose", view.poses.keys(), |n| rig.poses.contains_key(n));
         let (width, height) = view.canvas;
-        let size = 1..=limits::IMAGE_SIZE;
+        let size = 1..=limits::CANVAS_SIZE;
         if !size.contains(&width) || !size.contains(&height) {
-            bad!(self, "`canvas` の大きさが範囲外です");
+            bad!(self, "the size of `canvas` is out of range");
             return;
         }
         if view.neck.is_some() != rig.head.is_some() {
-            bad!(self, "`neck` は、骨組みに `head` があるときだけ必要です");
+            bad!(
+                self,
+                "`neck` is required if the rig has `head`, and not allowed otherwise"
+            );
         }
         if view.ground.is_none() && view.poses.values().any(|p| p.ground.is_some()) {
             bad!(
                 self,
-                "`ground` のないビューでは、ポーズにも `ground` を書けません"
+                "in a view without `ground`, poses cannot have `ground` either"
             );
         }
+        self.names("crop", view.crops.keys());
         for (name, crop) in &view.crops {
             let size = 1..=limits::OUTPUT_SIZE;
             if !size.contains(&crop.size.0) || !size.contains(&crop.size.1) {
-                bad!(self, "切り抜き `{name}` の大きさが範囲外です");
+                bad!(self, "the size of crop `{name}` is out of range");
             }
             self.positions(&[crop.at]);
             if crop.origin == Origin::Neck && view.neck.is_none() {
-                bad!(self, "切り抜き `{name}` の `Neck` には、`neck` が必要です");
+                bad!(self, "`Neck` in crop `{name}` requires `neck`");
             }
         }
         let mut points = Vec::new();
@@ -297,19 +334,19 @@ impl<'a> Check<'a> {
                 .filter_map(|p| Some(("ground", p.ground?))),
         );
         for (kind, slots) in &view.anchors {
-            self.known("種類", [kind], |n| rig.kinds.contains_key(n));
+            self.known("kind", [kind], |n| rig.kinds.contains_key(n));
             if let Some(kind) = rig.kinds.get(kind) {
-                self.known("スロット", slots.keys(), |n| kind.slots.contains_key(n));
+                self.known("slot", slots.keys(), |n| kind.slots.contains_key(n));
             }
             points.extend(slots.values().map(|p| ("anchors", *p)));
         }
         for (what, (x, y)) in points {
             if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
-                bad!(self, "`{what}` の ({x}, {y}) がキャンバスの外です");
+                bad!(self, "`{what}` ({x}, {y}) is outside the canvas");
             }
         }
         if view.directions.is_empty() {
-            bad!(self, "向きがありません");
+            bad!(self, "there are no directions");
         }
         let mut names: Option<BTreeSet<&str>> = None;
         let poses = view.poses.iter();
@@ -319,23 +356,27 @@ impl<'a> Check<'a> {
             for (direction, def) in map {
                 let side = matches!(direction, Direction::Left | Direction::Right);
                 if view.style == Style::SideView && !side {
-                    bad!(self, "`SideView` では向き `{direction}` を使えません");
+                    bad!(self, "`SideView` cannot use direction `{direction}`");
                 }
                 if !view.directions.contains_key(direction) {
-                    bad!(self, "向き `{direction}` が `directions` にありません");
+                    bad!(self, "direction `{direction}` is not in `directions`");
                 }
                 match def {
                     DirectionDef::Layers(layers) => {
-                        self.unique("レイヤー", layers.iter().map(|l| l.name.as_str()));
+                        self.names("layer", layers.iter().map(|l| &l.name));
+                        self.unique("layer", layers.iter().map(|l| l.name.as_str()));
                         if layers.windows(2).any(|w| w[0].elevation > w[1].elevation) {
                             bad!(
                                 self,
-                                "`{direction}` の `elevation` が、奥から手前へ減っています"
+                                "`elevation` in `{direction}` decreases from back to front"
                             );
                         }
                         let set: BTreeSet<_> = layers.iter().map(|l| l.name.as_str()).collect();
                         if *names.get_or_insert_with(|| set.clone()) != set {
-                            bad!(self, "`{direction}` のレイヤーの名前が、他の向きと違います");
+                            bad!(
+                                self,
+                                "the layer names of `{direction}` differ from the other directions"
+                            );
                         }
                     }
                     DirectionDef::Mirror(_) => {}
@@ -348,80 +389,46 @@ impl<'a> Check<'a> {
                 {
                     bad!(
                         self,
-                        "`{direction}` の `Mirror` の参照先 `{source}` が `Layers` ではありません"
+                        "`{source}`, referenced by `Mirror` in `{direction}`, is not `Layers`"
                     );
                 }
             }
         }
         for (name, pose) in &view.poses {
             if !(1..=limits::FRAMES).contains(&pose.frames) {
-                bad!(self, "ポーズ `{name}` の `frames` が範囲外です");
+                bad!(self, "`frames` of pose `{name}` is out of range");
             }
             if pose.frames > 1 && pose.frame_ms.unwrap_or(0) == 0 {
-                bad!(self, "ポーズ `{name}` には、1以上の `frame_ms` が必要です");
+                bad!(self, "pose `{name}` requires `frame_ms` of at least 1");
             }
             if *name == rig.default_pose && pose.frames != 1 {
-                bad!(self, "`default_pose` は1フレームにします");
+                bad!(self, "`default_pose` must have 1 frame");
             }
         }
     }
 
-    fn head_type(&mut self, outline: &OutlineType) {
-        self.outline_type(outline);
-        if self
-            .library
-            .rig(&outline.rig)
-            .is_some_and(|rig| rig.head.is_none())
-        {
-            bad!(self, "`head` のない骨組みに、頭の型は作れません");
+    fn shape(&mut self, outline: &Shape) {
+        if let Some(rig) = self.find("rig", &outline.rig, Library::rig) {
+            self.known("kind", [&outline.kind], |n| rig.kinds.contains_key(n));
         }
-    }
-
-    fn outline_type(&mut self, outline: &OutlineType) {
-        self.find("骨組み", &outline.rig, Library::rig);
-        for (id, images) in &outline.templates {
-            let Some(view) = self.find("ビュー", id, Library::view) else {
+        for (id, pictures) in &outline.templates {
+            let Some(view) = self.find("view", id, Library::view) else {
                 continue;
             };
             if view.rig != outline.rig {
-                bad!(self, "ビュー `{id}` は別の骨組みのものです");
+                bad!(self, "view `{id}` belongs to another rig");
                 continue;
             }
-            self.images(view, images, &[], false);
-        }
-    }
-
-    fn palette(&mut self, palette: &Palette) {
-        let Some(rig) = self.find("骨組み", &palette.rig, Library::rig) else {
-            return;
-        };
-        match rig.color_groups.get(&palette.group) {
-            None => bad!(
-                self,
-                "色のグループ `{}` は定義されていません",
-                palette.group
-            ),
-            Some(group) if group.size != palette.colors.len() => bad!(
-                self,
-                "色数が {} ですが、グループ `{}` は {} です",
-                palette.colors.len(),
-                palette.group,
-                group.size
-            ),
-            Some(_) => {}
-        }
-        let colors = palette.colors.iter().map(|c| c.luminance());
-        if !colors.is_sorted() {
-            self.warn("色が暗い順ではありません".to_owned());
+            self.pictures(view, pictures, &[], Use::Outline);
         }
     }
 
     fn component(&mut self, component: &'a Component) {
-        let Some(rig) = self.find("骨組み", &component.rig, Library::rig) else {
+        let Some(rig) = self.find("rig", &component.rig, Library::rig) else {
             return;
         };
         let Some(kind) = rig.kinds.get(&component.kind) else {
-            bad!(self, "種類 `{}` は定義されていません", component.kind);
+            bad!(self, "kind `{}` is not defined", component.kind);
             return;
         };
         self.known_license(&component.license);
@@ -431,7 +438,7 @@ impl<'a> Check<'a> {
                 if !tiers.contains(&wear.tier) {
                     bad!(
                         self,
-                        "種類 `{}` は段 `{}` を使えません",
+                        "kind `{}` cannot use tier `{}`",
                         component.kind,
                         wear.tier
                     );
@@ -439,57 +446,23 @@ impl<'a> Check<'a> {
                 for region in wear.regions.iter().filter(|r| !regions.contains(r)) {
                     bad!(
                         self,
-                        "種類 `{}` は部位 `{region}` を占有できません",
+                        "kind `{}` cannot occupy region `{region}`",
                         component.kind
                     );
                 }
-                self.unique("占有部位", wear.regions.iter());
+                self.unique("region", wear.regions.iter());
             }
-            (Some(_), None) => bad!(self, "種類 `{}` には `wear` が必要です", component.kind),
-            (None, Some(_)) => bad!(self, "種類 `{}` に `wear` は書けません", component.kind),
+            (Some(_), None) => bad!(self, "kind `{}` requires `wear`", component.kind),
+            (None, Some(_)) => bad!(self, "kind `{}` cannot have `wear`", component.kind),
             (None, None) => {}
         }
-        let is_root = component.kind == rig.root;
-        let is_head = rig.head.as_ref() == Some(&component.kind);
-        self.satisfied(
-            "body_types",
-            "体型",
-            component,
-            is_root,
-            &component.body_types,
-        );
-        self.satisfied(
-            "head_types",
-            "頭の型",
-            component,
-            is_head,
-            &component.head_types,
-        );
-        let mut bases = BTreeMap::new();
-        for (name, slot) in &component.colors {
-            self.known("色のグループ", [&slot.group], |n| {
-                rig.color_groups.contains_key(n)
-            });
-            let Some(palette) = self.find("パレット", &slot.base, Library::palette) else {
-                continue;
-            };
-            if palette.rig != component.rig || palette.group != slot.group {
-                bad!(
-                    self,
-                    "`{}` は、グループ `{}` のパレットではありません",
-                    slot.base,
-                    slot.group
-                );
-            }
-            for color in &palette.colors {
-                if let Some(other) = bases.insert(*color, name) {
-                    bad!(
-                        self,
-                        "`base` の色 `{color}` が、`{other}` と `{name}` で重複しています"
-                    );
-                }
-            }
+        let mut kinds = rig.kinds.values();
+        let needed = kinds.any(|k| k.fits.as_ref() == Some(&component.kind));
+        if needed && component.shapes.is_empty() {
+            bad!(self, "kind `{}` requires `shapes`", component.kind);
         }
+        self.shapes(&component.rig, &component.kind, &component.shapes);
+        self.areas(component, rig);
         for (id, art) in &component.views {
             self.art(component, kind, rig, id, art);
         }
@@ -497,52 +470,35 @@ impl<'a> Check<'a> {
 
     fn known_license(&mut self, license: &Option<String>) {
         if license.as_ref().is_some_and(|l| l.trim().is_empty()) {
-            bad!(self, "`license` が空です");
+            bad!(self, "`license` is empty");
         }
     }
 
-    fn satisfied(
-        &mut self,
-        field: &str,
-        what: &str,
-        component: &Component,
-        needed: bool,
-        types: &[DataId],
-    ) {
-        if needed == types.is_empty() {
-            let verb = if needed {
-                "必要です"
-            } else {
-                "書けません"
+    /// Checks references to shapes, which must be for `kind`.
+    fn shapes(&mut self, rig: &DataId, kind: &str, shapes: &[DataId]) {
+        self.unique("shape", shapes.iter());
+        for id in shapes {
+            let Some(found) = self.find("shape", id, Library::shape) else {
+                continue;
             };
-            bad!(self, "種類 `{}` に `{field}` は{verb}", component.kind);
-        }
-        self.types(what, &component.rig, types, field == "body_types");
-    }
-
-    fn types(&mut self, what: &str, rig: &DataId, types: &[DataId], body: bool) {
-        self.unique(what, types.iter());
-        for id in types {
-            let get = if body {
-                Library::body_type
-            } else {
-                Library::head_type
-            };
-            if let Some(found) = self.find(what, id, get)
-                && found.rig != *rig
-            {
-                bad!(self, "{what} `{id}` は別の骨組みのものです");
+            if found.rig != *rig {
+                bad!(self, "shape `{id}` belongs to another rig");
+            } else if found.kind != kind {
+                bad!(
+                    self,
+                    "shape `{id}` is for kind `{}`, not `{kind}`",
+                    found.kind
+                );
             }
         }
     }
 
     fn extra_art(&mut self, extra: &'a ExtraArt) {
         self.known_license(&extra.license);
-        let Some(component) = self.find("コンポーネント", &extra.component, Library::component)
-        else {
+        let Some(component) = self.find("component", &extra.component, Library::component) else {
             return;
         };
-        // 登録済みのコンポーネントなので、骨組みと種類はある
+        // The component is already registered, so its rig and kind exist
         if let Some(rig) = self.library.rig(&component.rig)
             && let Some(kind) = rig.kinds.get(&component.kind)
         {
@@ -551,51 +507,64 @@ impl<'a> Check<'a> {
     }
 
     fn art(&mut self, component: &Component, kind: &Kind, rig: &Rig, id: &DataId, art: &Art) {
-        let Some(view) = self.find("ビュー", id, Library::view) else {
+        let Some(view) = self.find("view", id, Library::view) else {
             return;
         };
         if view.rig != component.rig {
-            bad!(self, "ビュー `{id}` は別の骨組みのものです");
+            bad!(self, "view `{id}` belongs to another rig");
             return;
         }
         if view.omits.contains(&component.kind) {
-            bad!(
-                self,
-                "ビュー `{id}` は、種類 `{}` を描きません",
-                component.kind
-            );
+            bad!(self, "view `{id}` does not draw kind `{}`", component.kind);
             return;
         }
-        let form = match art {
-            Art::Common(def) => {
-                if !def.types.is_empty() {
-                    bad!(self, "`Common` に `types` は書けません");
-                }
-                !kind.by_body && !kind.by_head
+        match (art, &kind.fits) {
+            (Art::Common(_), Some(_)) => {
+                bad!(
+                    self,
+                    "the art of kind `{}` must be a list with `shapes`, because the kind has `fits`",
+                    component.kind
+                );
+                return;
             }
-            Art::ByBody(_) => kind.by_body,
-            Art::ByHead(_) => kind.by_head,
-        };
-        if !form {
-            bad!(self, "絵の書き方が、種類 `{}` に合いません", component.kind);
-            return;
+            (Art::ByShape(_), None) => {
+                bad!(
+                    self,
+                    "the art of kind `{}` cannot be a list, because the kind has no `fits`",
+                    component.kind
+                );
+                return;
+            }
+            (Art::Common(def), None) if !def.shapes.is_empty() => {
+                bad!(
+                    self,
+                    "the art of kind `{}` cannot have `shapes`, because the kind has no `fits`",
+                    component.kind
+                );
+            }
+            _ => {}
         }
-        if !matches!(art, Art::Common(_)) {
-            let all: Vec<_> = art.defs().iter().flat_map(|d| d.types.clone()).collect();
-            if art.defs().is_empty() || art.defs().iter().any(|d| d.types.is_empty()) {
-                bad!(self, "`types` が空の絵があります");
+        if let Some(base) = &kind.fits {
+            let all: Vec<_> = art.defs().iter().flat_map(|d| d.shapes.clone()).collect();
+            if art.defs().is_empty() || art.defs().iter().any(|d| d.shapes.is_empty()) {
+                bad!(self, "some art has empty `shapes`");
             }
-            let what = if kind.by_body { "体型" } else { "頭の型" };
-            self.types(what, &component.rig, &all, kind.by_body);
+            self.shapes(&component.rig, base, &all);
         }
         for def in art.defs() {
-            self.art_def(kind, rig, view, def);
+            self.art_def(component, kind, rig, view, def);
         }
-        self.unused_colors(component, view, art);
         self.templates(component, id, view, art);
     }
 
-    fn art_def(&mut self, kind: &Kind, rig: &Rig, view: &View, def: &ArtDef) {
+    fn art_def(
+        &mut self,
+        component: &Component,
+        kind: &Kind,
+        rig: &Rig,
+        view: &View,
+        def: &ArtDef,
+    ) {
         let default = [rig.default_pose.clone()];
         let mut required = default.to_vec();
         if kind.by_pose {
@@ -603,89 +572,82 @@ impl<'a> Check<'a> {
                 let poses = rig.poses.iter().filter(|(_, p)| p.fallback.is_none());
                 required = poses.map(|(name, _)| name.clone()).collect();
             }
-            // `fallback` のあるポーズは、1か所に書いたら全部に書く
-            let written = def.parts.iter().flat_map(|p| p.images.keys());
+            // A pose with `fallback` that is written in one place must be written everywhere
+            let written = def.parts.iter().flat_map(|p| p.art.keys());
             required.extend(written.cloned());
             required.sort();
             required.dedup();
         }
-        self.parts(view, &def.parts, &required);
-        self.known("状態", def.states.keys(), |n| {
+        self.parts(component, view, &def.parts, &required);
+        self.known("state", def.states.keys(), |n| {
             kind.states.iter().any(|s| s == n)
         });
         for state in def.states.values() {
-            self.parts(view, &state.parts, &default);
+            self.parts(component, view, &state.parts, &default);
         }
         for cover in &def.covers {
             match rig.kinds.get(&cover.target) {
-                None => bad!(self, "種類 `{}` は定義されていません", cover.target),
-                Some(target) => self.known("状態", &cover.state, |n| {
+                None => bad!(self, "kind `{}` is not defined", cover.target),
+                Some(target) => self.known("state", &cover.state, |n| {
                     target.states.iter().any(|s| s == n)
                 }),
             }
             if cover.state.is_none() && matches!(cover.mask, Mask::Fallback(_)) {
-                bad!(self, "`state` のない `covers` には `Always` を使います");
+                bad!(self, "`covers` without `state` must use `Always`");
             }
-            if let Shape::Images(images) = cover.mask.shape() {
-                self.images(view, images, &required, true);
+            if let MaskShape::Grid(pictures) = cover.mask.shape() {
+                self.pictures(view, pictures, &required, Use::Outline);
             }
         }
-        self.known("スロット", def.offsets.keys(), |n| {
-            kind.slots.contains_key(n)
-        });
+        self.known("slot", def.offsets.keys(), |n| kind.slots.contains_key(n));
         for (slot, poses) in &def.offsets {
-            self.poses(view, &format!("`{slot}` の `offsets`"), poses, &required);
+            self.poses(view, &format!("`offsets` of `{slot}`"), poses, &required);
             for (pose, directions) in poses {
                 let frames = view.poses.get(pose).map_or(1, |p| p.frames) as usize;
-                for offset in directions.values() {
-                    let points = match offset {
-                        Offset::Fixed(x, y) => &[(*x, *y)][..],
-                        Offset::Frames(points) => {
-                            if points.len() != frames {
-                                bad!(
-                                    self,
-                                    "`{slot}` の `offsets` の数が、`{pose}` のフレーム数と違います"
-                                );
-                            }
-                            points
-                        }
-                    };
+                for (direction, points) in directions {
+                    if points.len() != 1 && points.len() != frames {
+                        bad!(
+                            self,
+                            "`offsets` of `{slot}` has {} positions in `{pose}`, `{direction}`, but needs 1 or {frames}",
+                            points.len()
+                        );
+                    }
                     self.positions(points);
                 }
             }
         }
     }
 
-    fn positions(&mut self, points: &[(i32, i32)]) {
+    fn positions(&mut self, points: &[Point]) {
         let range = -limits::POSITION..=limits::POSITION;
         for (x, y) in points {
             if !range.contains(x) || !range.contains(y) {
-                bad!(self, "位置 ({x}, {y}) が範囲外です");
+                bad!(self, "position ({x}, {y}) is out of range");
             }
         }
     }
 
-    fn parts(&mut self, view: &View, parts: &[Part], required: &[String]) {
+    fn parts(&mut self, component: &Component, view: &View, parts: &[Part], required: &[String]) {
         let layers = view.directions.values().find_map(|def| match def {
             DirectionDef::Layers(layers) => Some(layers),
             DirectionDef::Mirror(_) => None,
         });
         for part in parts {
-            self.known("レイヤー", [&part.layer], |n| {
+            self.known("layer", [&part.layer], |n| {
                 layers.is_some_and(|layers| layers.iter().any(|l| l.name == n))
             });
-            self.images(view, &part.images, required, false);
+            self.pictures(view, &part.art, required, Use::Art(component));
         }
     }
 
-    /// 必要なポーズと向きがそろい、余計なものがないかを調べる。
+    /// Checks that the required poses and directions are all present, with nothing extra.
     fn poses<T>(&mut self, view: &View, what: &str, map: &ByPose<T>, required: &[String]) {
         for pose in required.iter().filter(|p| !map.contains_key(*p)) {
-            bad!(self, "{what}に、ポーズ `{pose}` がありません");
+            bad!(self, "{what}: pose `{pose}` is missing");
         }
         for (pose, directions) in map {
             if !view.poses.contains_key(pose) {
-                bad!(self, "{what}のポーズ `{pose}` は、ビューにありません");
+                bad!(self, "{what}: pose `{pose}` is not in the view");
                 continue;
             }
             for direction in view.directions.keys() {
@@ -696,136 +658,158 @@ impl<'a> Check<'a> {
                 if layers && !directions.contains_key(direction) {
                     bad!(
                         self,
-                        "{what}の `{pose}` に、向き `{direction}` がありません"
+                        "{what}: direction `{direction}` is missing in `{pose}`"
                     );
                 }
             }
             for direction in directions.keys() {
                 if !view.directions.contains_key(direction) {
-                    bad!(self, "{what}の向き `{direction}` は、ビューにありません");
+                    bad!(self, "{what}: direction `{direction}` is not in the view");
                 }
             }
         }
     }
 
-    fn images(&mut self, view: &View, images: &Images, required: &[String], mask: bool) {
-        self.poses(view, "絵", images, required);
-        for (pose, directions) in images {
-            let frames = view.poses.get(pose).map_or(1, |p| p.frames);
-            for picture in directions.values() {
-                self.picture(view, picture, frames.min(limits::FRAMES), mask);
+    fn pictures(&mut self, view: &View, pictures: &Pictures, required: &[String], used: Use) {
+        self.poses(view, "art", pictures, required);
+        for (pose, directions) in pictures {
+            let expected = view.poses.get(pose).map_or(1, |p| p.frames) as usize;
+            for (direction, picture) in directions {
+                if let Some(frames) = picture.frames() {
+                    let place = format!("`{pose}`, `{direction}`");
+                    self.frames(frames, &place, expected, used);
+                }
             }
         }
     }
 
-    fn picture(&mut self, view: &View, picture: &Picture, frames: u32, mask: bool) {
-        // 1枚絵は全フレームで同じ
-        let frames = match picture {
-            Picture::Sheet { .. } => frames,
-            _ => 1,
+    /// `expected` is the number of frames of the pose.
+    fn frames(&mut self, frames: &Frames, place: &str, expected: usize, used: Use) {
+        let fits = |count| count == 1 || count == expected;
+        let needs = format!("but needs 1 or {expected}");
+        self.positions(&frames.at);
+        if !fits(frames.at.len()) {
+            bad!(
+                self,
+                "{place}: `at` has {} positions, {needs}",
+                frames.at.len()
+            );
+        }
+        let name = &frames.name;
+        let Some(drawings) = self.drawings.get(name) else {
+            bad!(
+                self,
+                "folder `{}/{name}` does not exist or has no drawings",
+                self.folder
+            );
+            return;
         };
-        for frame in 0..frames {
-            match images::cell(&self.images, &self.data.dir, view.canvas, picture, frame) {
-                Err(message) => {
-                    self.error(message);
-                    return;
-                }
-                Ok(None) => return,
-                Ok(Some(cell)) => {
-                    self.positions(&[cell.at]);
-                    if mask && pixels(&cell).any(|(_, _, p)| !matches!(p[3], 0 | 255)) {
-                        self.warn("マスクに半透明の部分があります".to_owned());
-                    }
-                }
+        match &frames.order {
+            Some(order) if !fits(order.len()) => {
+                bad!(
+                    self,
+                    "{place}: `order` has {} numbers, {needs}",
+                    order.len()
+                );
+            }
+            None if !fits(drawings.len()) => {
+                bad!(
+                    self,
+                    "{place}: `{name}` has {} drawings, {needs}. Choose them with `order`",
+                    drawings.len()
+                );
+            }
+            _ => {}
+        }
+        for number in frames.numbers(drawings.len()) {
+            let Some(drawing) = drawings.get(number) else {
+                bad!(self, "drawing `{name}/{number}` does not exist");
+                continue;
+            };
+            self.used.insert((name.clone(), number));
+            if let Err(message) = check_use(drawing, used) {
+                bad!(self, "drawing `{name}/{number}`: {message}");
             }
         }
     }
 
-    /// `base` の色が、どの絵にも使われていなければ警告する。
-    fn unused_colors(&mut self, component: &Component, view: &View, art: &Art) {
-        let mut used = BTreeSet::new();
-        for def in art.defs() {
-            let states = def.states.values().flat_map(|s| &s.parts);
-            for part in def.parts.iter().chain(states) {
-                for (pose, directions) in &part.images {
-                    let frames = view.poses.get(pose).map_or(1, |p| p.frames);
-                    for picture in directions.values() {
-                        for frame in 0..frames.min(limits::FRAMES) {
-                            let dir = &self.data.dir;
-                            if let Ok(Some(cell)) =
-                                images::cell(&self.images, dir, view.canvas, picture, frame)
-                            {
-                                used.extend(pixels(&cell).filter(|p| p.2[3] > 0).map(|p| {
-                                    let [r, g, b, _] = p.2;
-                                    [r, g, b]
-                                }));
-                            }
-                        }
-                    }
-                }
+    fn areas(&mut self, component: &Component, rig: &Rig) {
+        self.names("area", component.areas.values().map(|area| &area.name));
+        self.unique("area", component.areas.values().map(|area| &area.name));
+        for (index, area) in &component.areas {
+            if area.color.is_some() == area.shared.is_some() {
+                bad!(self, "area `{index}` must have either `color` or `shared`");
             }
+            self.known("shared color", &area.shared, |n| {
+                rig.shared_colors.contains_key(n)
+            });
         }
-        for (name, slot) in &component.colors {
-            if let Some(palette) = self.library.palette(&slot.base)
-                && !palette.colors.iter().any(|c| used.contains(&c.0))
-            {
-                self.warn(format!("`{name}` の `base` の色が、絵に使われていません"));
+        let used: BTreeSet<AreaIndex> = component
+            .views
+            .values()
+            .flat_map(Art::defs)
+            .flat_map(|def| {
+                let states = def.states.values().flat_map(|s| &s.parts);
+                def.parts.iter().chain(states)
+            })
+            .flat_map(|part| part.art.values())
+            .flat_map(|directions| directions.values())
+            .filter_map(Picture::frames)
+            .filter_map(|frames| Some((frames, self.drawings.get(&frames.name)?)))
+            .flat_map(|(frames, drawings)| {
+                let numbers = frames.numbers(drawings.len()).into_iter();
+                numbers.filter_map(|number| drawings.get(number))
+            })
+            .flat_map(|drawing| drawing.pixels.cells())
+            .filter_map(|(_, cell)| AreaIndex::new(cell))
+            .collect();
+        if component.views.is_empty() {
+            return;
+        }
+        for (index, area) in &component.areas {
+            if !used.contains(index) {
+                self.warn(format!(
+                    "area `{index}` (`{}`) is not used in the art",
+                    area.name
+                ));
             }
         }
     }
 
-    /// 身体と頭の輪郭を、型の見本と比べる。
+    /// Compares the outlines of a component with the templates of its shapes.
     fn templates(&mut self, component: &Component, id: &DataId, view: &View, art: &Art) {
         let library = self.library;
-        let bodies = component.body_types.iter();
-        let bodies = bodies.filter_map(|t| Some((t, library.body_type(t)?)));
-        let heads = component.head_types.iter();
-        let heads = heads.filter_map(|t| Some((t, library.head_type(t)?)));
-        for (type_id, outline) in bodies.chain(heads) {
-            let Some(images) = outline.templates.get(id) else {
+        for shape_id in &component.shapes {
+            let Some(outline) = library.shape(shape_id) else {
                 continue;
             };
-            let Some(owner) = library.package(type_id.package()) else {
+            let Some(templates) = outline.templates.get(id) else {
                 continue;
             };
+            let Some(package) = library.package(shape_id.package()) else {
+                continue;
+            };
+            let drawings = package.drawings("shapes", shape_id.name());
             for def in art.defs() {
-                for (pose, directions) in images {
+                for (pose, directions) in templates {
                     let frames = view.poses.get(pose).map_or(1, |p| p.frames);
                     for (direction, template) in directions {
                         let parts: Vec<_> = def
                             .parts
                             .iter()
-                            .filter_map(|p| p.images.get(pose)?.get(direction))
+                            .filter_map(|p| p.art.get(pose)?.get(direction))
                             .collect();
                         if parts.is_empty() {
                             continue;
                         }
                         let same = (0..frames.min(limits::FRAMES)).all(|frame| {
-                            let shape = |dir, pictures: &[&Picture]| {
-                                let mut points = BTreeSet::new();
-                                for picture in pictures {
-                                    let cell = images::cell(
-                                        &self.images,
-                                        dir,
-                                        view.canvas,
-                                        picture,
-                                        frame,
-                                    );
-                                    if let Ok(Some(cell)) = cell {
-                                        let solid = pixels(&cell).filter(|p| p.2[3] > 0);
-                                        points.extend(solid.map(|(x, y, _)| {
-                                            (cell.at.0 + x as i32, cell.at.1 + y as i32)
-                                        }));
-                                    }
-                                }
-                                points
-                            };
-                            shape(&self.data.dir, &parts) == shape(&owner.dir, &[template])
+                            solid(self.drawings, &parts, frame)
+                                == solid(drawings, &[template], frame)
                         });
                         if !same {
                             bad!(
                                 self,
-                                "`{pose}` の `{direction}` の輪郭が、`{type_id}` の見本と違います"
+                                "the outline of `{pose}`, `{direction}` differs from the template of `{shape_id}`"
                             );
                         }
                     }
@@ -835,13 +819,49 @@ impl<'a> Check<'a> {
     }
 }
 
-/// コマの中の位置と色。
-fn pixels(cell: &images::Cell) -> impl Iterator<Item = (u32, u32, [u8; 4])> + '_ {
-    let (width, height) = cell.size;
-    (0..height).flat_map(move |y| {
-        (0..width).map(move |x| {
-            let pixel = cell.image.get_pixel(cell.origin.0 + x, cell.origin.1 + y);
-            (x, y, pixel.0)
+/// What the characters in the pixels mean.
+#[derive(Clone, Copy)]
+enum Use<'a> {
+    /// Area indices of the component.
+    Art(&'a Component),
+    /// `#` in masks and templates.
+    Outline,
+}
+
+fn check_use(drawing: &Drawing, used: Use) -> Result<(), String> {
+    for (_, cell) in drawing.pixels.cells() {
+        let cell_name = char::from(cell);
+        match used {
+            Use::Art(component) => {
+                let index = AreaIndex::new(cell);
+                if !index.is_some_and(|index| component.areas.contains_key(&index)) {
+                    return Err(format!("area `{cell_name}` is not in `areas`"));
+                }
+            }
+            Use::Outline if cell != b'#' => {
+                return Err(format!("`{cell_name}` cannot be used here; use `#`"));
+            }
+            Use::Outline => {}
+        }
+    }
+    if matches!(used, Use::Outline) && drawing.has_shadow() {
+        return Err("shadows cannot be used here".to_owned());
+    }
+    Ok(())
+}
+
+/// The positions that are not empty in one frame.
+fn solid(drawings: &Drawings, pictures: &[&Picture], frame: u32) -> BTreeSet<Point> {
+    let shown = pictures.iter().filter_map(|picture| {
+        let frames = picture.frames()?;
+        let drawings = drawings.get(&frames.name)?;
+        let (number, at) = frames.at_frame(frame, drawings.len())?;
+        Some((drawings.get(number)?, at))
+    });
+    shown
+        .flat_map(|(drawing, at)| {
+            let cells = drawing.pixels.cells();
+            cells.map(move |((x, y), _)| (at.0 + x, at.1 + y))
         })
-    })
+        .collect()
 }

@@ -1,0 +1,17 @@
+id: face-a
+rig: "@charasprite/base/humanoid"
+kind: face
+areas:
+  1: {name: line,  color: "#34262E"}
+  2: {name: mouth, color: "#AA5450"}
+  3: {name: shine, color: "#FAFAFA"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/round"]
+      parts:
+        - layer: face
+          art:
+            stand:
+              Down: {name: stand/down, at: [[20, 14]]}
+              Up: Hidden
+              Right: {name: stand/right, at: [[28, 14]]}

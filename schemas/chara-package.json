@@ -1,0 +1,84 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite package",
+  "description": "`chara-package.yaml`",
+  "type": "object",
+  "properties": {
+    "credits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Credit"
+      }
+    },
+    "dependencies": {
+      "description": "Directly referenced packages and the minimum versions required.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^@[a-z0-9_-]+/[a-z0-9_-]+$": {
+          "$ref": "#/definitions/Version"
+        }
+      }
+    },
+    "format": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    },
+    "id": {
+      "$ref": "#/definitions/PackageId"
+    },
+    "license": {
+      "type": "string"
+    },
+    "version": {
+      "$ref": "#/definitions/Version"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "id",
+    "version",
+    "license",
+    "credits"
+  ],
+  "definitions": {
+    "Credit": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "PackageId": {
+      "description": "ID of a package: `@namespace/package`",
+      "type": "string",
+      "pattern": "^@[a-z0-9_-]+/[a-z0-9_-]+$"
+    },
+    "Version": {
+      "description": "`major.minor.patch`",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    }
+  }
+}

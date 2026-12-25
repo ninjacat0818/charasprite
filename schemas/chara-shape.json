@@ -1,0 +1,140 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite shape",
+  "description": "A shape of a kind, such as a body shape. It stands for a promise about the outline.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "kind": {
+      "description": "The kind whose components can satisfy it.",
+      "type": "string"
+    },
+    "rig": {
+      "$ref": "#/definitions/DataId"
+    },
+    "templates": {
+      "description": "View → reference outline, written with `#`.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^@[a-z0-9_-]+/[a-z0-9_-]+/[a-z0-9_-]+$": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "Down": {
+                "$ref": "#/definitions/Picture"
+              },
+              "DownLeft": {
+                "$ref": "#/definitions/Picture"
+              },
+              "DownRight": {
+                "$ref": "#/definitions/Picture"
+              },
+              "Left": {
+                "$ref": "#/definitions/Picture"
+              },
+              "Right": {
+                "$ref": "#/definitions/Picture"
+              },
+              "Up": {
+                "$ref": "#/definitions/Picture"
+              },
+              "UpLeft": {
+                "$ref": "#/definitions/Picture"
+              },
+              "UpRight": {
+                "$ref": "#/definitions/Picture"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "rig",
+    "kind"
+  ],
+  "definitions": {
+    "DataId": {
+      "description": "ID of data in a package: `@namespace/package/name`",
+      "type": "string",
+      "pattern": "^@[a-z0-9_-]+/[a-z0-9_-]+/[a-z0-9_-]+$"
+    },
+    "Frames": {
+      "description": "Drawings in one folder and where to place them.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Canvas position of the top-left corner for each frame of the pose, or a single one.",
+          "type": "array",
+          "default": [
+            [
+              0,
+              0
+            ]
+          ],
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "integer",
+                "format": "int32"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "name": {
+          "$ref": "#/definitions/GridName"
+        },
+        "order": {
+          "description": "Number of the drawing for each frame of the pose, or a single one used for all of them.\nWhen omitted, they are used in order, and a drawing alone in its folder is used for all.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "GridName": {
+      "description": "Folder of drawings, from the folder next to the file, such as `stand/down`",
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+(/[a-z0-9_-]+)*$"
+    },
+    "Picture": {
+      "anyOf": [
+        {
+          "description": "Draws nothing. In a mask, erases nothing.",
+          "type": "string",
+          "const": "Hidden"
+        },
+        {
+          "$ref": "#/definitions/Frames"
+        }
+      ]
+    }
+  }
+}

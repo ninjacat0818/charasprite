@@ -4,17 +4,21 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
-    #[error("`{0}` は `@namespace/package` の形ではありません")]
+    #[error("`{0}` is not in the form `@namespace/package`")]
     PackageId(String),
-    #[error("`{0}` は `@namespace/package/name` の形ではありません")]
+    #[error("`{0}` is not in the form `@namespace/package/name`")]
     DataId(String),
-    #[error("`{0}` は `メジャー.マイナー.パッチ` の形ではありません")]
+    #[error("`{0}` is not in the form `@namespace/package` or `@namespace/package/name`")]
+    Usable(String),
+    #[error("`{0}` is not in the form `major.minor.patch`")]
     Version(String),
-    #[error("`{0}` は `#RRGGBB` の形ではありません")]
+    #[error("`{0}` is not in the form `#RRGGBB`")]
     Color(String),
+    #[error("`{0}` is not names of lowercase letters, digits, `-` and `_` separated by `/`")]
+    GridName(String),
 }
 
-/// IDの1区切りとして使えるか。英小文字、数字、`-`、`_` だけを認める。
+/// Whether the text can be one segment of an ID: only lowercase ASCII letters, digits, `-` and `_`.
 pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -39,14 +43,47 @@ macro_rules! string_conversions {
 }
 
 /// `@namespace/package`
+///
+/// Files do not contain the series, so it is unknown right after reading. It is determined by the
+/// `dependencies` of the package or project that contains it. A different series is a different package.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct PackageId {
     namespace: String,
     name: String,
+    series: Option<Series>,
 }
 
 impl PackageId {
+    /// The series, or `None` if it is not determined yet.
+    pub fn series(&self) -> Option<Series> {
+        self.series
+    }
+
+    /// The ID with its series determined.
+    pub fn at(&self, series: Series) -> PackageId {
+        PackageId {
+            series: Some(series),
+            ..self.clone()
+        }
+    }
+
+    /// The ID without a series, as it is written in files.
+    pub fn without_series(&self) -> PackageId {
+        PackageId {
+            series: None,
+            ..self.clone()
+        }
+    }
+
+    /// Location inside `packages/`, such as `@charasprite/base/1`.
+    pub fn folder(&self) -> String {
+        match self.series {
+            Some(series) => format!("{self}/{series}"),
+            None => self.to_string(),
+        }
+    }
+
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
@@ -55,7 +92,7 @@ impl PackageId {
         &self.name
     }
 
-    /// このパッケージの中のデータを指すID。名前が使えない文字を含めば `None`。
+    /// ID of data in this package, or `None` if the name contains invalid characters.
     pub fn data(&self, name: &str) -> Option<DataId> {
         is_valid_name(name).then(|| DataId {
             package: self.clone(),
@@ -73,6 +110,7 @@ impl FromStr for PackageId {
             .map(|(namespace, name)| PackageId {
                 namespace: namespace.to_owned(),
                 name: name.to_owned(),
+                series: None,
             })
             .ok_or_else(|| ParseError::PackageId(text.to_owned()))
     }
@@ -99,6 +137,10 @@ impl DataId {
         &self.package
     }
 
+    pub(crate) fn package_mut(&mut self) -> &mut PackageId {
+        &mut self.package
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -121,7 +163,52 @@ impl fmt::Display for DataId {
 
 string_conversions!(DataId);
 
-/// `メジャー.マイナー.パッチ`
+/// A component, or a package that stands for all of its components.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Usable {
+    Package(PackageId),
+    Component(DataId),
+}
+
+impl Usable {
+    pub fn package(&self) -> &PackageId {
+        match self {
+            Usable::Package(id) => id,
+            Usable::Component(id) => id.package(),
+        }
+    }
+
+    pub fn contains(&self, component: &DataId) -> bool {
+        match self {
+            Usable::Package(id) => id == component.package(),
+            Usable::Component(id) => id == component,
+        }
+    }
+}
+
+impl FromStr for Usable {
+    type Err = ParseError;
+    fn from_str(text: &str) -> Result<Self, ParseError> {
+        let package = text.parse().map(Usable::Package);
+        package
+            .or_else(|_| text.parse().map(Usable::Component))
+            .map_err(|_| ParseError::Usable(text.to_owned()))
+    }
+}
+
+impl fmt::Display for Usable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Usable::Package(id) => id.fmt(f),
+            Usable::Component(id) => id.fmt(f),
+        }
+    }
+}
+
+string_conversions!(Usable);
+
+/// `major.minor.patch`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Version {
@@ -131,11 +218,33 @@ pub struct Version {
 }
 
 impl Version {
-    /// `required` を必要とする相手に、この版を使えるか。
+    /// Whether this version can be used where `required` is needed.
     pub fn satisfies(self, required: Version) -> bool {
-        self >= required
-            && self.major == required.major
-            && (self.major > 0 || self.minor == required.minor)
+        self >= required && self.series() == required.series()
+    }
+
+    pub fn series(self) -> Series {
+        Series {
+            major: self.major,
+            minor: if self.major == 0 { self.minor } else { 0 },
+        }
+    }
+}
+
+/// A group of compatible versions: `1` for `1.4.2`, `0.3` for `0.3.1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Series {
+    major: u32,
+    /// Used only when `major` is 0.
+    minor: u32,
+}
+
+impl fmt::Display for Series {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.major {
+            0 => write!(f, "0.{}", self.minor),
+            major => write!(f, "{major}"),
+        }
     }
 }
 
@@ -172,14 +281,6 @@ string_conversions!(Version);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Color(pub [u8; 3]);
-
-impl Color {
-    /// 明るさ。パレットが暗い順かを調べるのに使う。
-    pub fn luminance(self) -> u32 {
-        let [r, g, b] = self.0.map(u32::from);
-        299 * r + 587 * g + 114 * b
-    }
-}
 
 impl FromStr for Color {
     type Err = ParseError;

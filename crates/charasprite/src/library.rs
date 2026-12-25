@@ -5,21 +5,21 @@ use std::{
 };
 
 use charasprite_format::{
-    Component, DataId, ExtraArt, FORMAT, OutlineType, Package, PackageId, Palette, Readable, Rig,
-    View, from_str, is_valid_name,
+    Component, DataId, ExtraArt, FORMAT, GridName, Package, PackageId, Readable, References, Rig,
+    Shape, Version, View, from_str, is_valid_name,
 };
 
 use crate::{
-    images::{ImageCache, limits},
-    validate,
+    drawing::{Drawing, Drawings, ShadowFile, read_grid, read_text},
+    limits, validate,
 };
 
-/// 素材の問題。
+/// A problem in an asset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
-    /// パッケージのIDかフォルダ。
+    /// Folder of the package.
     pub package: String,
-    /// パッケージの中のファイル。
+    /// File in the package.
     pub file: String,
     pub message: String,
 }
@@ -31,35 +31,44 @@ impl fmt::Display for Problem {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("`{path}` を読めません: {source}")]
+#[error("cannot read `{path}`: {source}")]
 pub struct LoadError {
     pub path: PathBuf,
     pub source: std::io::Error,
 }
 
-/// 1つのパッケージの中身。どのデータも、キーは名前(`id`)。
+/// Contents of one package. Every key is a name (`id`).
 #[derive(Debug, Clone)]
 pub struct PackageData {
-    pub dir: PathBuf,
     pub manifest: Package,
     pub rigs: BTreeMap<String, Rig>,
     pub views: BTreeMap<String, View>,
-    pub body_types: BTreeMap<String, OutlineType>,
-    pub head_types: BTreeMap<String, OutlineType>,
-    pub palettes: BTreeMap<String, Palette>,
+    pub shapes: BTreeMap<String, Shape>,
     pub components: BTreeMap<String, Component>,
     pub arts: BTreeMap<String, ExtraArt>,
+    /// The drawings that belong to each file, by its folder and name, such as `components/coat`.
+    drawings: BTreeMap<String, Drawings>,
 }
 
 impl PackageData {
-    /// ファイルを読む。確かめるのは、書式とファイル名だけ。
+    /// The drawings that belong to a file, such as `coat` in `components`.
+    pub fn drawings(&self, folder: &str, name: &str) -> &Drawings {
+        static NONE: Drawings = BTreeMap::new();
+        self.drawings
+            .get(&format!("{folder}/{name}"))
+            .unwrap_or(&NONE)
+    }
+
+    /// Reads the files. Checks only their syntax and file names.
     pub fn read(dir: &Path) -> Result<Self, Vec<Problem>> {
         let mut reader = Reader {
             dir,
             files: 0,
+            drawings: BTreeMap::new(),
             problems: Vec::new(),
         };
-        let manifest: Option<Package> = reader.parse(&dir.join("package.ron"), "package.ron");
+        let manifest: Option<Package> =
+            reader.parse(&dir.join("chara-package.yaml"), "chara-package.yaml");
         macro_rules! folder {
             ($name:literal, $type:ty) => {
                 reader.folder($name, |data: &$type| &data.id)
@@ -67,31 +76,54 @@ impl PackageData {
         }
         let rigs = folder!("rigs", Rig);
         let views = folder!("views", View);
-        let body_types = folder!("body_types", OutlineType);
-        let head_types = folder!("head_types", OutlineType);
-        let palettes = folder!("palettes", Palette);
+        let shapes = folder!("shapes", Shape);
         let components = folder!("components", Component);
         let arts = folder!("arts", ExtraArt);
         match manifest {
             Some(manifest) if reader.problems.is_empty() => Ok(PackageData {
-                dir: dir.to_owned(),
                 manifest,
                 rigs,
                 views,
-                body_types,
-                head_types,
-                palettes,
+                shapes,
                 components,
                 arts,
+                drawings: reader.drawings,
             }),
             _ => Err(reader.problems),
         }
+    }
+
+    /// The ID including the series.
+    fn id(&self) -> PackageId {
+        self.manifest.id.at(self.manifest.version.series())
+    }
+
+    /// Determines the series of the references from `dependencies`. Leaves those not in `dependencies` undetermined.
+    fn bind(&mut self) {
+        let own = self.id();
+        let dependencies = &self.manifest.dependencies;
+        let mut bind = |id: &mut PackageId| {
+            if *id == self.manifest.id {
+                *id = own.clone();
+            } else if let Some(version) = dependencies.get(id) {
+                *id = id.at(version.series());
+            }
+        };
+        macro_rules! each {
+            ($($field:ident)*) => {$(
+                for data in self.$field.values_mut() {
+                    data.each_package(&mut bind);
+                }
+            )*};
+        }
+        each!(views shapes components arts);
     }
 }
 
 struct Reader<'a> {
     dir: &'a Path,
     files: usize,
+    drawings: BTreeMap<String, Drawings>,
     problems: Vec<Problem>,
 }
 
@@ -105,16 +137,39 @@ impl Reader<'_> {
     }
 
     fn parse<T: Readable>(&mut self, path: &Path, label: &str) -> Option<T> {
-        let text = fs::metadata(path).and_then(|meta| {
-            if meta.len() > limits::RON_BYTES {
-                return Err(std::io::Error::other("ファイルが大きすぎます"));
-            }
-            fs::read_to_string(path)
-        });
-        let result = text
-            .map_err(|e| e.to_string())
-            .and_then(|text| from_str(&text).map_err(|e| e.to_string()));
+        let result = read_text(path).and_then(|text| from_str(&text).map_err(|e| e.to_string()));
         result.map_err(|e| self.problem(label, e)).ok()
+    }
+
+    /// The files and the folders directly in a folder of the package, with their names.
+    fn entries(&mut self, folder: &str) -> (Vec<(PathBuf, String)>, Vec<String>) {
+        let path = self.dir.join(folder);
+        let (mut files, mut folders) = (Vec::new(), Vec::new());
+        if !path.exists() {
+            return (files, folders);
+        }
+        let paths = match list(&path) {
+            Ok(paths) => paths,
+            Err(e) => {
+                self.problem(folder, e);
+                return (files, folders);
+            }
+        };
+        for path in paths {
+            let name = path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(name);
+            } else {
+                files.push((path, name));
+            }
+        }
+        self.files += files.len();
+        if self.files > limits::FILES {
+            self.problem(folder, "too many files");
+            return (Vec::new(), Vec::new());
+        }
+        (files, folders)
     }
 
     fn folder<T: Readable>(
@@ -123,40 +178,131 @@ impl Reader<'_> {
         id: impl Fn(&T) -> &String,
     ) -> BTreeMap<String, T> {
         let mut found = BTreeMap::new();
-        let folder = self.dir.join(name);
-        if !folder.exists() {
-            return found;
-        }
-        let mut paths = match list(&folder) {
-            Ok(paths) => paths,
-            Err(e) => {
-                self.problem(name, e);
-                return found;
+        let (files, folders) = self.entries(name);
+        for owner in folders {
+            let folder = format!("{name}/{owner}");
+            let yaml = file_name(name, &owner);
+            if files.iter().any(|(_, file)| *file == yaml) {
+                let drawings = self.drawings_in(&folder);
+                self.drawings.insert(folder, drawings);
+            } else {
+                let message = format!("there is no `{yaml}` next to the folder");
+                self.problem(&folder, message);
             }
-        };
-        paths.retain(|path| path.extension().is_some_and(|e| e == "ron"));
-        self.files += paths.len();
-        if self.files > limits::FILES {
-            self.problem(name, "ファイルが多すぎます");
-            return found;
         }
-        for path in paths {
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let label = format!("{name}/{stem}.ron");
+        for (path, file) in files {
+            let label = format!("{name}/{file}");
+            let suffix = file_name(name, "");
+            let Some(stem) = file.strip_suffix(&suffix) else {
+                if file.ends_with(".yaml") || file.ends_with(".yml") {
+                    self.problem(&label, format!("the file name must end with `{suffix}`"));
+                }
+                continue;
+            };
             let Some(data) = self.parse::<T>(&path, &label) else {
                 continue;
             };
             if !is_valid_name(id(&data)) {
-                self.problem(&label, format!("`{}` は名前に使えません", id(&data)));
+                self.problem(&label, format!("`{}` cannot be used as a name", id(&data)));
             } else if *id(&data) != stem {
-                let message = format!("`id` が `{}` で、ファイル名と違います", id(&data));
+                let message = format!("`id` is `{}`, which differs from the file name", id(&data));
                 self.problem(&label, message);
             } else {
-                found.insert(stem.into_owned(), data);
+                found.insert(stem.to_owned(), data);
             }
         }
         found
     }
+
+    /// Reads the pixels in the folder that belongs to a file. Only finds the shadows.
+    fn drawings_in(&mut self, owner: &str) -> Drawings {
+        let mut found = Drawings::new();
+        let mut waiting = vec![String::new()];
+        while let Some(name) = waiting.pop() {
+            // The names start with `/`, except for the folder itself
+            let folder = format!("{owner}{name}");
+            if name.matches('/').count() > limits::FOLDERS {
+                self.problem(&folder, "the folders are nested too deeply");
+                break;
+            }
+            let (mut files, folders) = self.entries(&folder);
+            waiting.extend(folders.iter().map(|inner| format!("{name}/{inner}")));
+            files.retain(|(_, file)| file.ends_with(".txt"));
+            if files.is_empty() {
+                continue;
+            }
+            let Some(name) = name.strip_prefix('/') else {
+                let message = "drawings must be in a folder inside this one, such as `stand/down`";
+                self.problem(&folder, message);
+                continue;
+            };
+            match name.parse::<GridName>() {
+                Ok(name) => {
+                    let drawings = self.numbered(&folder, files);
+                    found.insert(name, drawings);
+                }
+                Err(e) => self.problem(&folder, e),
+            }
+        }
+        found
+    }
+
+    /// The drawings of one folder, in the order of their numbers.
+    fn numbered(&mut self, folder: &str, files: Vec<(PathBuf, String)>) -> Vec<Drawing> {
+        let mut pixels = BTreeMap::new();
+        let mut shadows = Vec::new();
+        for (path, file) in files {
+            let label = format!("{folder}/{file}");
+            let mut parts = file.trim_end_matches(".txt").split('.');
+            let number = parts.next().unwrap_or_default();
+            let content = parts.next().unwrap_or_default();
+            // `01` would be another name for `1`
+            let number = number
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n < limits::FRAMES && n.to_string() == number);
+            let (Some(number), "pixels" | "shade" | "cast", None) = (number, content, parts.next())
+            else {
+                let message = "the file name must be a number from 0 followed by `.pixels.txt`, `.shade.txt` or `.cast.txt`";
+                self.problem(&label, message);
+                continue;
+            };
+            if content != "pixels" {
+                shadows.push((number, content == "shade", ShadowFile::new(path), label));
+                continue;
+            }
+            match read_grid(&path) {
+                Ok(grid) => {
+                    let drawing = Drawing {
+                        pixels: grid,
+                        shade: None,
+                        cast: None,
+                    };
+                    pixels.insert(number, drawing);
+                }
+                Err(e) => self.problem(&label, e),
+            }
+        }
+        for (number, is_shade, file, label) in shadows {
+            match pixels.get_mut(&number) {
+                Some(drawing) if is_shade => drawing.shade = Some(file),
+                Some(drawing) => drawing.cast = Some(file),
+                None => self.problem(&label, format!("there is no `{number}.pixels.txt`")),
+            }
+        }
+        if let Some(missing) = (0..).zip(pixels.keys()).find(|(i, n)| i != *n) {
+            let missing = missing.0;
+            self.problem(folder, format!("`{missing}.pixels.txt` is missing"));
+        }
+        pixels.into_values().collect()
+    }
+}
+
+/// The name of a file in a folder of the package, such as `coat.chara-component.yaml` in `components`.
+/// The kind of data is in the name so that editors can choose a schema by it.
+pub(crate) fn file_name(folder: &str, name: &str) -> String {
+    let data = folder.strip_suffix('s').unwrap_or(folder);
+    format!("{name}.chara-{data}.yaml")
 }
 
 fn list(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
@@ -167,13 +313,18 @@ fn list(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// 検証を通ったパッケージの集まり。
+/// The packages that passed validation. Different series of the same package can be placed side by side.
+///
+/// IDs passed as arguments must have a series. IDs obtained from [`Library::packages`] or
+/// [`Character`] have one. For IDs made from text, use [`Character::resolve`].
+///
+/// [`Character`]: crate::Character
+/// [`Character::resolve`]: crate::Character::resolve
 #[derive(Debug, Default)]
 pub struct Library {
     packages: BTreeMap<PackageId, PackageData>,
     excluded: BTreeMap<String, Vec<Problem>>,
     warnings: Vec<Problem>,
-    pub(crate) images: ImageCache,
 }
 
 macro_rules! lookup {
@@ -185,39 +336,55 @@ macro_rules! lookup {
 }
 
 impl Library {
-    /// `packages/` を読む。問題のあるパッケージと、それに依存するものだけを除外する。
-    /// 除外した理由は [`Library::excluded`] で分かる。
+    /// Reads `packages/`. Excludes only packages with problems and those that depend on them.
+    /// The reasons are in [`Library::excluded`].
+    ///
+    /// The shadows in the drawings are read later, so the files must stay in place.
     pub fn load(packages: impl AsRef<Path>) -> Result<Self, LoadError> {
         let root = packages.as_ref();
         let mut library = Library::default();
         let mut waiting = BTreeMap::new();
         for (dir, folder) in package_dirs(root)? {
+            if folder.matches('/').count() == 1 {
+                let message = "must be inside a series folder, such as `1` or `0.1`".to_owned();
+                let found = problems(&folder, "chara-package.yaml", vec![message]);
+                library.excluded.insert(folder, found);
+                continue;
+            }
             let result = PackageData::read(&dir).and_then(|data| {
                 let mut messages = Vec::new();
                 let manifest = &data.manifest;
-                if manifest.id.to_string() != folder {
-                    messages.push(format!("`id` が `{}` で、フォルダと違います", manifest.id));
+                let expected = data.id().folder();
+                if expected != folder {
+                    messages.push(format!(
+                        "`id` is `{}` and `version` is {}, which differ from the folder (expected `{expected}`)",
+                        manifest.id, manifest.version
+                    ));
+                }
+                if manifest.dependencies.contains_key(&manifest.id) {
+                    messages.push("`dependencies` cannot contain the package itself".to_owned());
                 }
                 if manifest.format != FORMAT {
-                    messages.push(format!("データ形式の版 {} には未対応です", manifest.format));
+                    messages.push(format!("format version {} is not supported", manifest.format));
                 }
                 if manifest.license.trim().is_empty() {
-                    messages.push("`license` が空です".to_owned());
+                    messages.push("`license` is empty".to_owned());
                 }
                 if manifest.credits.is_empty()
                     || manifest.credits.iter().any(|c| c.name.trim().is_empty())
                 {
-                    messages.push("`credits` に名前がありません".to_owned());
+                    messages.push("`credits` has no name".to_owned());
                 }
                 if messages.is_empty() {
                     Ok(data)
                 } else {
-                    Err(problems(&folder, "package.ron", messages))
+                    Err(problems(&folder, "chara-package.yaml", messages))
                 }
             });
             match result {
-                Ok(data) => {
-                    waiting.insert(data.manifest.id.clone(), data);
+                Ok(mut data) => {
+                    data.bind();
+                    waiting.insert(data.id(), data);
                 }
                 Err(mut problems) => {
                     for problem in &mut problems {
@@ -231,49 +398,52 @@ impl Library {
         Ok(library)
     }
 
-    /// 依存先から順に検証して加える。
+    /// Validates and adds packages, dependencies first.
     fn add_in_order(&mut self, mut waiting: BTreeMap<PackageId, PackageData>) {
         while !waiting.is_empty() {
             let ready = waiting
                 .iter()
                 .find(|(_, data)| {
-                    let mut requires = data.manifest.requires.keys();
-                    !requires.any(|id| waiting.contains_key(id))
+                    let mut dependencies = data.manifest.dependencies.iter();
+                    !dependencies
+                        .any(|(id, version)| waiting.contains_key(&id.at(version.series())))
                 })
                 .map(|(id, _)| id.clone());
             let Some(id) = ready else {
-                // 残りはすべて、循環しているか、循環に依存している
+                // Everything left is in a cycle or depends on one
                 for id in waiting.into_keys() {
-                    let message = vec!["依存が循環しています".to_owned()];
-                    let id = id.to_string();
+                    let message = vec!["circular dependency".to_owned()];
+                    let id = id.folder();
                     self.excluded
-                        .insert(id.clone(), problems(&id, "package.ron", message));
+                        .insert(id.clone(), problems(&id, "chara-package.yaml", message));
                 }
                 return;
             };
-            let data = waiting.remove(&id).expect("一覧から選んだ");
+            let data = waiting.remove(&id).expect("chosen from the list");
             self.add(id, data);
         }
     }
 
     fn add(&mut self, id: PackageId, data: PackageData) {
-        let label = id.to_string();
+        let label = id.folder();
         let mut messages = Vec::new();
-        for (required, version) in &data.manifest.requires {
-            match self.packages.get(required) {
-                Some(found) if found.manifest.version.satisfies(*version) => {}
-                Some(found) => messages.push(format!(
-                    "`{required}` の {version} が必要ですが、{} があります",
-                    found.manifest.version
-                )),
-                None if self.excluded.contains_key(&required.to_string()) => {
-                    messages.push(format!("依存する `{required}` に問題があります"));
-                }
-                None => messages.push(format!("依存する `{required}` がありません")),
+        for (required, version) in &data.manifest.dependencies {
+            let bound = required.at(version.series());
+            let found = self.version(&bound);
+            if found.is_some_and(|found| found.satisfies(*version)) {
+                continue;
             }
+            messages.push(if self.excluded.contains_key(&bound.folder()) {
+                format!("dependency `{}` has problems", bound.folder())
+            } else {
+                format!(
+                    "`{required}` {version} is required, but {}",
+                    found_text(&self.versions(required))
+                )
+            });
         }
         if !messages.is_empty() {
-            let found = problems(&label, "package.ron", messages);
+            let found = problems(&label, "chara-package.yaml", messages);
             self.excluded.insert(label, found);
             return;
         }
@@ -295,7 +465,25 @@ impl Library {
         self.packages.get(id)
     }
 
-    /// 除外したパッケージと、その理由。
+    pub(crate) fn version(&self, id: &PackageId) -> Option<Version> {
+        Some(self.package(id)?.manifest.version)
+    }
+
+    /// The loaded series of the same package, oldest first.
+    pub fn series_of(&self, id: &PackageId) -> impl DoubleEndedIterator<Item = &PackageId> {
+        let id = id.without_series();
+        self.packages
+            .keys()
+            .filter(move |found| found.without_series() == id)
+    }
+
+    pub(crate) fn versions(&self, id: &PackageId) -> Vec<Version> {
+        self.series_of(id)
+            .filter_map(|id| self.version(id))
+            .collect()
+    }
+
+    /// Folders of the excluded packages and the reasons.
     pub fn excluded(&self) -> &BTreeMap<String, Vec<Problem>> {
         &self.excluded
     }
@@ -304,17 +492,43 @@ impl Library {
         &self.warnings
     }
 
+    /// Reads all shadows and returns the problems in them.
+    ///
+    /// [`Library::load`] does not read them, and drawing with a broken one fails.
+    pub fn check_shadows(&self) -> Vec<Problem> {
+        let mut found = Vec::new();
+        for (id, data) in &self.packages {
+            let folders = data.drawings.iter().flat_map(|(owner, drawings)| {
+                let folders = drawings.iter();
+                folders.map(move |(name, drawings)| (format!("{owner}/{name}"), drawings))
+            });
+            let drawings = folders.flat_map(|(folder, drawings)| {
+                let drawings = drawings.iter().enumerate();
+                drawings.map(move |(number, drawing)| (format!("{folder}/{number}"), drawing))
+            });
+            for (name, drawing) in drawings {
+                let results = [
+                    ("shade", drawing.shade().err()),
+                    ("cast", drawing.cast().err()),
+                ];
+                for (content, error) in results {
+                    let file = format!("{name}.{content}.txt");
+                    found.extend(problems(&id.folder(), &file, error.into_iter().collect()));
+                }
+            }
+        }
+        found
+    }
+
     lookup! {
         rig, rigs, Rig;
         view, views, View;
-        body_type, body_types, OutlineType;
-        head_type, head_types, OutlineType;
-        palette, palettes, Palette;
+        shape, shapes, Shape;
         component, components, Component;
         extra_art, arts, ExtraArt;
     }
 
-    /// ある骨組みのビューのID。
+    /// IDs of the views of a rig.
     pub fn views_of(&self, rig: &DataId) -> Vec<DataId> {
         self.packages
             .iter()
@@ -328,6 +542,15 @@ impl Library {
     }
 }
 
+/// Says what is available instead of a missing version.
+pub(crate) fn found_text(found: &[Version]) -> String {
+    if found.is_empty() {
+        return "none was found".to_owned();
+    }
+    let found: Vec<_> = found.iter().map(Version::to_string).collect();
+    format!("found only {}", found.join(", "))
+}
+
 fn problems(package: &str, file: &str, messages: Vec<String>) -> Vec<Problem> {
     messages
         .into_iter()
@@ -339,7 +562,8 @@ fn problems(package: &str, file: &str, messages: Vec<String>) -> Vec<Problem> {
         .collect()
 }
 
-/// `packages/@namespace/package` のフォルダと、対応するID。
+/// The `packages/@namespace/package/series` folders and their paths relative to `packages/`.
+/// Those not divided into series folders are returned as `@namespace/package`.
 fn package_dirs(root: &Path) -> Result<BTreeSet<(PathBuf, String)>, LoadError> {
     let list = |dir: &Path| {
         list(dir).map_err(|source| LoadError {
@@ -357,9 +581,19 @@ fn package_dirs(root: &Path) -> Result<BTreeSet<(PathBuf, String)>, LoadError> {
             continue;
         }
         for package in list(&namespace)? {
-            if package.is_dir() {
-                let id = format!("{}/{}", name(&namespace), name(&package));
-                found.insert((package, id));
+            if !package.is_dir() {
+                continue;
+            }
+            let folder = format!("{}/{}", name(&namespace), name(&package));
+            if package.join("chara-package.yaml").exists() {
+                found.insert((package, folder));
+                continue;
+            }
+            for series in list(&package)? {
+                if series.is_dir() {
+                    let folder = format!("{folder}/{}", name(&series));
+                    found.insert((series, folder));
+                }
             }
         }
     }

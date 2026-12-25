@@ -1,28 +1,32 @@
-//! 部品を組み合わせてキャラクターを表現するスプライトの検証、操作、描画。
+//! Validation, editing and rendering of sprites that express characters as combinations of components.
 //!
-//! - [`Library`] — `packages/` を読み込み、検証する
-//! - [`Character`] — 骨組みのルールを守りながら着せ替える
-//! - [`Character::render`] — 1コマの画像を作る
-//! - [`compat`] — 公開済みの版と互換かを調べる
+//! - [`Project`] — reads `charasprite.yaml`, the characters and their looks
+//! - [`Library`] — reads and validates `packages/`
+//! - [`Character`] — a character wearing a look, which can be changed while keeping the rules of the rig
+//! - [`Character::render`] — makes the image of one frame
+//! - [`compat`] — checks compatibility with a published version
 //!
-//! 仕様は `docs/format.md` を参照。
+//! See `docs/format.md` for the specification.
 
 mod character;
 pub mod compat;
 mod credits;
-mod images;
+mod drawing;
 mod library;
+pub mod limits;
 mod path;
+mod project;
 mod render;
 mod resolve;
 mod validate;
 
-pub use character::{Character, CharacterProblem, EditError};
+pub use character::{Character, CharacterProblem, Dependencies, EditError};
 pub use charasprite_format as format;
 pub use credits::CreditEntry;
+pub use drawing::{Drawing, Drawings};
 pub use image;
-pub use images::{ImageError, limits};
 pub use library::{Library, LoadError, PackageData, Problem};
 pub use path::NodePath;
-pub use render::{Area, RenderError, Rendered};
+pub use project::{FileProblem, Project, ProjectError, SaveError};
+pub use render::{Bounds, RenderError, Rendered, shaded};
 pub use resolve::{PoseFallback, Reason, Undrawable, ViewReport};

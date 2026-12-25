@@ -1,0 +1,14 @@
+format: 1
+character: hero
+root:
+  component: "@example/starter/body-a"
+  slots:
+    head:
+      - component: "@example/starter/head-a"
+        slots:
+          face: [{component: "@example/starter/face-a"}]
+          hair: [{component: "@example/starter/short-hair"}]
+    outfit:  # innermost first
+      - {component: "@example/starter/shirt"}
+      - {component: "@example/starter/pants"}
+    right_hand: [{component: "@example/starter/sword"}]

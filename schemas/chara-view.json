@@ -1,0 +1,449 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite view",
+  "description": "A view. Defines the appearance from one viewpoint.",
+  "type": "object",
+  "properties": {
+    "anchors": {
+      "description": "Kind → slot → position of the child's base.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": [
+            {
+              "type": "integer",
+              "format": "int32"
+            },
+            {
+              "type": "integer",
+              "format": "int32"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "default": {}
+    },
+    "canvas": {
+      "type": "array",
+      "items": [
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2
+    },
+    "crops": {
+      "description": "Name → area to crop.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9_-]+$": {
+          "$ref": "#/definitions/Crop"
+        }
+      }
+    },
+    "default_pose_only": {
+      "description": "Draws every pose as `default_pose`.",
+      "type": "boolean",
+      "default": false
+    },
+    "directions": {
+      "type": "object",
+      "properties": {
+        "Down": {
+          "$ref": "#/definitions/DirectionDef"
+        },
+        "DownLeft": {
+          "$ref": "#/definitions/DirectionDef"
+        },
+        "DownRight": {
+          "$ref": "#/definitions/DirectionDef"
+        },
+        "Left": {
+          "$ref": "#/definitions/DirectionDef"
+        },
+        "Right": {
+          "$ref": "#/definitions/DirectionDef"
+        },
+        "Up": {
+          "$ref": "#/definitions/DirectionDef"
+        },
+        "UpLeft": {
+          "$ref": "#/definitions/DirectionDef"
+        },
+        "UpRight": {
+          "$ref": "#/definitions/DirectionDef"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ground": {
+      "description": "The feet. When omitted, no ground shadow is drawn.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "default": null,
+      "items": [
+        {
+          "type": "integer",
+          "format": "int32"
+        },
+        {
+          "type": "integer",
+          "format": "int32"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "neck": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "default": null,
+      "items": [
+        {
+          "type": "integer",
+          "format": "int32"
+        },
+        {
+          "type": "integer",
+          "format": "int32"
+        }
+      ],
+      "maxItems": 2,
+      "minItems": 2
+    },
+    "omits": {
+      "description": "Kinds that are not drawn. Their children are not drawn either.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "poses": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/ViewPose"
+      }
+    },
+    "rig": {
+      "$ref": "#/definitions/DataId"
+    },
+    "style": {
+      "$ref": "#/definitions/Style"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "rig",
+    "style",
+    "canvas",
+    "directions",
+    "poses"
+  ],
+  "definitions": {
+    "Crop": {
+      "description": "An area to crop, for thumbnails and so on.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Top-left corner, measured from `origin`.",
+          "type": "array",
+          "items": [
+            {
+              "type": "integer",
+              "format": "int32"
+            },
+            {
+              "type": "integer",
+              "format": "int32"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "origin": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Origin"
+            }
+          ],
+          "default": "Canvas"
+        },
+        "size": {
+          "type": "array",
+          "items": [
+            {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "size"
+      ]
+    },
+    "DataId": {
+      "description": "ID of data in a package: `@namespace/package/name`",
+      "type": "string",
+      "pattern": "^@[a-z0-9_-]+/[a-z0-9_-]+/[a-z0-9_-]+$"
+    },
+    "Direction": {
+      "type": "string",
+      "enum": [
+        "Down",
+        "DownLeft",
+        "Left",
+        "UpLeft",
+        "Up",
+        "UpRight",
+        "Right",
+        "DownRight"
+      ]
+    },
+    "DirectionDef": {
+      "oneOf": [
+        {
+          "description": "Rearmost first.",
+          "type": "object",
+          "properties": {
+            "Layers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Layer"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Layers"
+          ]
+        },
+        {
+          "description": "Flips another direction horizontally.",
+          "type": "object",
+          "properties": {
+            "Mirror": {
+              "$ref": "#/definitions/Direction"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Mirror"
+          ]
+        }
+      ]
+    },
+    "Layer": {
+      "type": "object",
+      "properties": {
+        "elevation": {
+          "description": "Height toward the viewer, in pixels.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "name": {
+          "$ref": "#/definitions/Name"
+        },
+        "order": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Order"
+            }
+          ],
+          "default": "Normal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "elevation"
+      ]
+    },
+    "Name": {
+      "description": "Name of lowercase letters, digits, `-` and `_`",
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "Order": {
+      "type": "string",
+      "enum": [
+        "Normal",
+        "Reversed"
+      ]
+    },
+    "Origin": {
+      "oneOf": [
+        {
+          "description": "Top-left corner of the canvas.",
+          "type": "string",
+          "const": "Canvas"
+        },
+        {
+          "description": "`neck` plus the head offset written by the body.",
+          "type": "string",
+          "const": "Neck"
+        }
+      ]
+    },
+    "Playback": {
+      "oneOf": [
+        {
+          "description": "Repeats from the first frame to the last.",
+          "type": "string",
+          "const": "Forward"
+        },
+        {
+          "description": "Repeats from the last frame to the first.",
+          "type": "string",
+          "const": "Reverse"
+        },
+        {
+          "description": "Repeats forward and back, such as 0, 1, 2, 1.",
+          "type": "string",
+          "const": "PingPong"
+        },
+        {
+          "description": "Repeats back and forward, such as 2, 1, 0, 1.",
+          "type": "string",
+          "const": "PingPongReverse"
+        },
+        {
+          "description": "Plays forward once and stays on the last frame.",
+          "type": "string",
+          "const": "Once"
+        }
+      ]
+    },
+    "Style": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "QuarterView",
+            "Isometric",
+            "TopDown",
+            "SideView"
+          ]
+        },
+        {
+          "description": "Face pictures and standing portraits.",
+          "type": "string",
+          "const": "Portrait"
+        }
+      ]
+    },
+    "ViewPose": {
+      "type": "object",
+      "properties": {
+        "directions": {
+          "type": "object",
+          "properties": {
+            "Down": {
+              "$ref": "#/definitions/DirectionDef"
+            },
+            "DownLeft": {
+              "$ref": "#/definitions/DirectionDef"
+            },
+            "DownRight": {
+              "$ref": "#/definitions/DirectionDef"
+            },
+            "Left": {
+              "$ref": "#/definitions/DirectionDef"
+            },
+            "Right": {
+              "$ref": "#/definitions/DirectionDef"
+            },
+            "Up": {
+              "$ref": "#/definitions/DirectionDef"
+            },
+            "UpLeft": {
+              "$ref": "#/definitions/DirectionDef"
+            },
+            "UpRight": {
+              "$ref": "#/definitions/DirectionDef"
+            }
+          },
+          "additionalProperties": false,
+          "default": {}
+        },
+        "frame_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        },
+        "frames": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 1,
+          "minimum": 0
+        },
+        "ground": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": [
+            {
+              "type": "integer",
+              "format": "int32"
+            },
+            {
+              "type": "integer",
+              "format": "int32"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "playback": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Playback"
+            }
+          ],
+          "default": "Forward"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

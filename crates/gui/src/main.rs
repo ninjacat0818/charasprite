@@ -7,7 +7,7 @@ use bevy::app::AppExit;
 
 use crate::wardrobe::Wardrobe;
 
-/// 引数はキャラクターのフォルダ。省略すると `examples`。
+/// The argument is the folder of a project. Defaults to `examples`.
 fn main() -> ExitCode {
     let dir = env::args_os().nth(1).map(PathBuf::from);
     let dir = dir.unwrap_or_else(|| PathBuf::from("examples"));

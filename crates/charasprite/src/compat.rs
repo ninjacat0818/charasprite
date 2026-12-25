@@ -1,38 +1,47 @@
-//! 公開済みの版と比べて、同じIDのまま出してよい変更かを調べる。
+//! Checks whether the version bump fits the changes, compared to the published version.
 //!
-//! 仕様書の「Compatible changes」にない変更は、すべて破壊的とみなす。
-//! 名前の意味が変わったかどうかは分からない。
+//! Raising the major version (the minor version for `0.x`) allows any change. Otherwise, every change not listed under "Compatible changes" in the specification is regarded as breaking.
+//! Whether the meaning of a name has changed cannot be detected.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Display,
 };
 
-use charasprite_format::{Count, DirectionDef, Kind, Map, Rig, View};
+use charasprite_format::{Component, Count, DirectionDef, Kind, Map, Rig, View};
 
 use crate::PackageData;
 
-/// 破壊的な変更の一覧。空なら互換。
+/// Changes that the version bump does not allow. If empty, the package can be published as is.
 pub fn package(old: &PackageData, new: &PackageData) -> Vec<String> {
     let mut found = Vec::new();
     let (before, after) = (old.manifest.version, new.manifest.version);
     if old.manifest.id != new.manifest.id {
-        found.push("パッケージのIDが違います".to_owned());
+        found.push("the package ID differs".to_owned());
     }
     if after <= before {
-        found.push(format!("版が {before} から上がっていません"));
+        found.push(format!("the version has not been raised from {before}"));
     }
-    // メジャー版を上げれば、IDを削除できる
-    if after.major == before.major {
-        macro_rules! removed {
-            ($($field:ident)*) => {$(
-                for name in old.$field.keys().filter(|n| !new.$field.contains_key(*n)) {
-                    found.push(format!("{}/{name}: 削除されています", stringify!($field)));
-                }
-            )*};
+    if after.series() != before.series() {
+        return found;
+    }
+    // If the series of a dependency changes, IDs written the same way refer to something else
+    for (id, old) in &old.manifest.dependencies {
+        if let Some(new) = new.manifest.dependencies.get(id)
+            && old.series() != new.series()
+        {
+            let (old, new) = (old.series(), new.series());
+            found.push(format!("dependency `{id}` has changed from {old} to {new}"));
         }
-        removed!(rigs views body_types head_types palettes components arts);
     }
+    macro_rules! removed {
+        ($($field:ident)*) => {$(
+            for name in old.$field.keys().filter(|n| !new.$field.contains_key(*n)) {
+                found.push(format!("{}/{name}: removed", stringify!($field)));
+            }
+        )*};
+    }
+    removed!(rigs views shapes components arts);
     for (name, old) in &old.rigs {
         if let Some(new) = new.rigs.get(name) {
             found.extend(
@@ -51,6 +60,22 @@ pub fn package(old: &PackageData, new: &PackageData) -> Vec<String> {
             );
         }
     }
+    for (name, old) in &old.shapes {
+        if let Some(new) = new.shapes.get(name)
+            && (&old.rig, &old.kind) != (&new.rig, &new.kind)
+        {
+            found.push(format!("shapes/{name}: `rig` or `kind` changed"));
+        }
+    }
+    for (name, old) in &old.components {
+        if let Some(new) = new.components.get(name) {
+            found.extend(
+                component(old, new)
+                    .into_iter()
+                    .map(|m| format!("components/{name}: {m}")),
+            );
+        }
+    }
     found
 }
 
@@ -60,11 +85,11 @@ struct Changes(Vec<String>);
 impl Changes {
     fn same<T: PartialEq>(&mut self, what: impl Display, old: &T, new: &T) {
         if old != new {
-            self.0.push(format!("{what} が変わっています"));
+            self.0.push(format!("{what}: changed"));
         }
     }
 
-    /// 既存のものを残しているか調べ、新旧の組を渡す。追加分は `added` に渡す。
+    /// Checks that existing entries are kept and passes each pair of old and new. Passes additions to `added`.
     fn entries<'a, V>(
         &mut self,
         what: &str,
@@ -76,7 +101,7 @@ impl Changes {
         for (name, value) in old {
             match new.get(name) {
                 Some(other) => both(self, name, value, other),
-                None => self.0.push(format!("{what} `{name}` が削除されています")),
+                None => self.0.push(format!("{what} `{name}`: removed")),
             }
         }
         for (name, value) in new.iter().filter(|(name, _)| !old.contains_key(*name)) {
@@ -84,19 +109,18 @@ impl Changes {
         }
     }
 
-    /// 追加だけを認める一覧。元の並び順も保たれているか調べる。
+    /// A list that allows only additions. Checks that the original order is also kept.
     fn list(&mut self, what: impl Display, old: &[String], new: &[String]) {
         let kept: Vec<_> = new.iter().filter(|n| old.contains(n)).collect();
         if !kept.into_iter().eq(old.iter()) {
-            self.0
-                .push(format!("{what} が削除されたか、順序が変わっています"));
+            self.0.push(format!("{what}: removed or reordered"));
         }
     }
 
-    /// 順序に意味のない一覧。
+    /// A list whose order has no meaning.
     fn set(&mut self, what: impl Display, old: &[String], new: &[String]) {
         if old.iter().any(|name| !new.contains(name)) {
-            self.0.push(format!("{what} から削除されています"));
+            self.0.push(format!("{what}: entries removed"));
         }
     }
 }
@@ -107,63 +131,96 @@ pub fn rig(old: &Rig, new: &Rig) -> Vec<String> {
     changes.same("root", &old.root, &new.root);
     changes.same("head", &old.head, &new.head);
     changes.entries(
-        "ポーズ",
+        "pose",
         &old.poses,
         &new.poses,
-        |c, name, old, new| c.same(format!("ポーズ `{name}`"), old, new),
+        |c, name, old, new| c.same(format!("pose `{name}`"), old, new),
         |c, name, pose| {
             if pose.fallback.is_none() {
-                let message = format!("`fallback` のないポーズ `{name}` が追加されています");
+                let message = format!("pose `{name}`: added without `fallback`");
                 c.0.push(message);
             }
         },
     );
     changes.entries(
-        "色のグループ",
-        &old.color_groups,
-        &new.color_groups,
-        |c, name, old, new| c.same(format!("色のグループ `{name}`"), old, new),
+        "shared color",
+        &old.shared_colors,
+        &new.shared_colors,
+        |_, _, _, _| {},
         |_, _, _| {},
     );
-    changes.list("段", &old.wear.tiers, &new.wear.tiers);
-    changes.set("占有部位", &old.wear.regions, &new.wear.regions);
-    changes.entries("種類", &old.kinds, &new.kinds, kind, |_, _, _| {});
+    changes.list("tiers", &old.wear.tiers, &new.wear.tiers);
+    changes.set("regions", &old.wear.regions, &new.wear.regions);
+    // Components of a kind need `shapes` once another kind refers to it in `fits`
+    let has_shapes = |name: &String| old.kinds.values().any(|k| k.fits.as_ref() == Some(name));
+    changes.entries("kind", &old.kinds, &new.kinds, kind, |c, name, added| {
+        if let Some(base) = &added.fits
+            && old.kinds.contains_key(base)
+            && !has_shapes(base)
+        {
+            let message =
+                format!("kind `{name}`: existing components of `{base}` have no `shapes`");
+            c.0.push(message);
+        }
+    });
     changes.0
 }
 
 fn kind(changes: &mut Changes, name: &str, old: &Kind, new: &Kind) {
-    let flags = |k: &Kind| (k.by_pose, k.by_body, k.by_head);
-    changes.same(format!("種類 `{name}` の `by_*`"), &flags(old), &flags(new));
+    changes.same(
+        format!("`by_pose` of kind `{name}`"),
+        &old.by_pose,
+        &new.by_pose,
+    );
+    changes.same(format!("`fits` of kind `{name}`"), &old.fits, &new.fits);
     changes.set(
-        format!("種類 `{name}` の `states`"),
+        format!("`states` of kind `{name}`"),
         &old.states,
         &new.states,
     );
     match (&old.wearable, &new.wearable) {
-        (Some(old), Some(new)) => changes.set(format!("種類 `{name}` の `wearable`"), old, new),
-        (old, new) => changes.same(format!("種類 `{name}` の `wearable`"), old, new),
+        (Some(old), Some(new)) => changes.set(format!("`wearable` of kind `{name}`"), old, new),
+        (old, new) => changes.same(format!("`wearable` of kind `{name}`"), old, new),
     }
     match (&old.tiers, &new.tiers) {
-        (Some(old), Some(new)) => changes.set(format!("種類 `{name}` の `tiers`"), old, new),
-        (old, new) => changes.same(format!("種類 `{name}` の `tiers`"), old, new),
+        (Some(old), Some(new)) => changes.set(format!("`tiers` of kind `{name}`"), old, new),
+        (old, new) => changes.same(format!("`tiers` of kind `{name}`"), old, new),
     }
     changes.entries(
-        &format!("種類 `{name}` のスロット"),
+        &format!("kind `{name}`, slot"),
         &old.slots,
         &new.slots,
         |c, slot, old, new| {
-            let what = format!("種類 `{name}` のスロット `{slot}`");
-            c.same(format!("{what} の `count`"), &old.count, &new.count);
-            c.set(format!("{what} の `accepts`"), &old.accepts, &new.accepts);
+            let what = format!("kind `{name}`, slot `{slot}`");
+            c.same(format!("{what}, `count`"), &old.count, &new.count);
+            c.set(format!("{what}, `accepts`"), &old.accepts, &new.accepts);
         },
         |c, slot, def| {
             if def.count == Count::One {
-                let message =
-                    format!("種類 `{name}` に、必須のスロット `{slot}` が追加されています");
+                let message = format!("kind `{name}`, slot `{slot}`: added as a required slot");
                 c.0.push(message);
             }
         },
     );
+}
+
+/// Extra art refers to areas by index, and characters by name.
+pub fn component(old: &Component, new: &Component) -> Vec<String> {
+    let mut changes = Changes::default();
+    for (index, old) in &old.areas {
+        match new.areas.get(index) {
+            Some(new) => {
+                changes.same(format!("`name` of area `{index}`"), &old.name, &new.name);
+                changes.same(
+                    format!("`shared` of area `{index}`"),
+                    &old.shared,
+                    &new.shared,
+                );
+            }
+            None => changes.0.push(format!("area `{index}`: removed")),
+        }
+    }
+    changes.0
 }
 
 pub fn view(old: &View, new: &View) -> Vec<String> {
@@ -181,55 +238,53 @@ pub fn view(old: &View, new: &View) -> Vec<String> {
         &new.default_pose_only,
     );
     changes.entries(
-        "切り抜き",
+        "crop",
         &old.crops,
         &new.crops,
-        |c, name, old, new| c.same(format!("切り抜き `{name}`"), old, new),
+        |c, name, old, new| c.same(format!("crop `{name}`"), old, new),
         |_, _, _| {},
     );
     let none = Map::new();
     for (kind, old) in &old.anchors {
         changes.entries(
-            &format!("`{kind}` の `anchors`"),
+            &format!("`anchors` of `{kind}`, slot"),
             old,
             new.anchors.get(kind).unwrap_or(&none),
-            |c, slot, old, new| c.same(format!("`{kind}` の `{slot}` の `anchors`"), old, new),
+            |c, slot, old, new| c.same(format!("`anchors` of `{kind}`, slot `{slot}`"), old, new),
             |_, _, _| {},
         );
     }
     for (direction, old) in &old.directions {
         match new.directions.get(direction) {
-            Some(new) => layers(&mut changes, &format!("向き `{direction}`"), old, new),
-            None => changes
-                .0
-                .push(format!("向き `{direction}` が削除されています")),
+            Some(new) => layers(&mut changes, &format!("direction `{direction}`"), old, new),
+            None => changes.0.push(format!("direction `{direction}`: removed")),
         }
     }
     for (direction, def) in &new.directions {
         if !old.directions.contains_key(direction) && matches!(def, DirectionDef::Layers(_)) {
-            let message = format!("`Mirror` でない向き `{direction}` が追加されています");
+            let message = format!("direction `{direction}`: added without `Mirror`");
             changes.0.push(message);
         }
     }
     changes.entries(
-        "ポーズ",
+        "pose",
         &old.poses,
         &new.poses,
         |c, name, old, new| {
-            let what = format!("ポーズ `{name}`");
+            let what = format!("pose `{name}`");
             let timing = |p: &charasprite_format::ViewPose| (p.frames, p.frame_ms, p.playback);
-            c.same(format!("{what} のフレーム"), &timing(old), &timing(new));
-            c.same(format!("{what} の `ground`"), &old.ground, &new.ground);
+            c.same(format!("{what}, frames"), &timing(old), &timing(new));
+            c.same(format!("{what}, `ground`"), &old.ground, &new.ground);
             if !old.directions.keys().eq(new.directions.keys()) {
-                c.0.push(format!("{what} の `directions` が変わっています"));
+                c.0.push(format!("{what}, `directions`: changed"));
             }
             for (direction, old) in &old.directions {
                 if let Some(new) = new.directions.get(direction) {
-                    layers(c, &format!("{what} の向き `{direction}`"), old, new);
+                    layers(c, &format!("{what}, direction `{direction}`"), old, new);
                 }
             }
         },
-        // `fallback` のないポーズは、骨組みの検証でそろっているので、追加分は必ず `fallback` がある
+        // Validation ensures that the view has every rig pose without `fallback`, so additions always have one
         |_, _, _| {},
     );
     changes.0
@@ -241,8 +296,6 @@ fn layers(changes: &mut Changes, what: &str, old: &DirectionDef, new: &Direction
     };
     let kept = new.iter().filter(|l| old.iter().any(|o| o.name == l.name));
     if !kept.eq(old.iter()) {
-        changes
-            .0
-            .push(format!("{what} の既存のレイヤーが変わっています"));
+        changes.0.push(format!("{what}: existing layers changed"));
     }
 }

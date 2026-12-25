@@ -1,0 +1,4 @@
+format: 1
+dependencies:
+  "@example/starter": "0.1.0"
+  "@example/winter": "0.1.0"

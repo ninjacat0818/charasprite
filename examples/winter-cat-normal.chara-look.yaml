@@ -1,0 +1,22 @@
+format: 1
+character: winter-cat
+root:
+  component: "@example/starter/body-a"
+  slots:
+    head:
+      - component: "@example/starter/head-a"
+        slots:
+          face: [{component: "@example/starter/face-a"}]
+          hair:
+            - component: "@example/starter/short-hair"
+              colors: {outline: &dark "#4A5068", hair: &silver "#B0B8C8", highlight: &light "#E0E6EE"}
+          features:  # the same colors as the hair
+            - component: "@example/starter/cat-ears"
+              colors: {outline: *dark, fur: *silver, highlight: *light}
+          headwear: [{component: "@example/winter/cap"}]
+    outfit:  # innermost first
+      - {component: "@example/starter/shirt"}
+      - {component: "@example/starter/pants"}
+      - component: "@example/winter/coat"
+        colors: {outline: "#4A1B22", cloth: "#B34F5C", highlight: "#E08F9A"}
+    tail: [{component: "@example/starter/cat-tail", colors: {outline: *dark, fur: *silver}}]

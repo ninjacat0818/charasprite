@@ -1,0 +1,13 @@
+{
+  "yaml.schemas": {
+    "./schemas/chara-package.json": "chara-package.yaml",
+    "./schemas/chara-rig.json": "*.chara-rig.yaml",
+    "./schemas/chara-view.json": "*.chara-view.yaml",
+    "./schemas/chara-shape.json": "*.chara-shape.yaml",
+    "./schemas/chara-component.json": "*.chara-component.yaml",
+    "./schemas/chara-art.json": "*.chara-art.yaml",
+    "./schemas/charasprite.json": "charasprite.yaml",
+    "./schemas/chara.json": "*.chara.yaml",
+    "./schemas/chara-look.json": "*.chara-look.yaml"
+  }
+}

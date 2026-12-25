@@ -4,32 +4,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DataId, Map};
 
-/// キャンバス上の位置やずれ。右と下が正。
+/// A position or offset on the canvas. Right and down are positive.
 pub type Point = (i32, i32);
 
-/// ビュー。1つの視点での見え方を決める。
+/// A view. Defines the appearance from one viewpoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct View {
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::schema::NAME)))]
     pub id: String,
     pub rig: DataId,
     pub style: Style,
     pub canvas: (u32, u32),
-    /// 足元。省略すると、接地影を出さない。
+    /// The feet. When omitted, no ground shadow is drawn.
     #[serde(default)]
     pub ground: Option<Point>,
     #[serde(default)]
     pub neck: Option<Point>,
-    /// 描かない種類。その子も描かない。
+    /// Kinds that are not drawn. Their children are not drawn either.
     #[serde(default)]
     pub omits: Vec<String>,
-    /// どのポーズも `default_pose` で描く。
+    /// Draws every pose as `default_pose`.
     #[serde(default)]
     pub default_pose_only: bool,
-    /// 名前 → 切り抜く範囲。
+    /// Name → area to crop.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "Map<crate::schema::Name, Crop>"))]
     pub crops: Map<String, Crop>,
-    /// 種類 → スロット → 子の付け根の位置。
+    /// Kind → slot → position of the child's base.
     #[serde(default)]
     pub anchors: Map<String, Map<String, Point>>,
     pub directions: Map<Direction, DirectionDef>,
@@ -37,7 +40,7 @@ pub struct View {
 }
 
 impl View {
-    /// ポーズごとの上書きを含めた、向きの定義。
+    /// The definition of a direction, including overrides per pose.
     pub fn direction(&self, pose: &str, direction: Direction) -> Option<&DirectionDef> {
         self.poses
             .get(pose)
@@ -53,37 +56,41 @@ impl View {
     }
 }
 
-/// サムネイルなどのために切り抜く範囲。
+/// An area to crop, for thumbnails and so on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Crop {
     #[serde(default)]
     pub origin: Origin,
-    /// `origin` から見た左上。
+    /// Top-left corner, measured from `origin`.
     pub at: Point,
     pub size: (u32, u32),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Origin {
-    /// キャンバスの左上。
+    /// Top-left corner of the canvas.
     #[default]
     Canvas,
-    /// `neck` に、身体が書いた頭のずれを足した位置。
+    /// `neck` plus the head offset written by the body.
     Neck,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Style {
     QuarterView,
     Isometric,
     TopDown,
     SideView,
-    /// 顔絵や立ち絵。
+    /// Face pictures and standing portraits.
     Portrait,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Direction {
     Down,
     DownLeft,
@@ -115,24 +122,28 @@ impl fmt::Display for Direction {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum DirectionDef {
-    /// 先頭が最も奥。
+    /// Rearmost first.
     Layers(Vec<Layer>),
-    /// 他の向きを左右反転する。
+    /// Flips another direction horizontally.
     Mirror(Direction),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
+    #[cfg_attr(feature = "schema", schemars(with = "crate::schema::Name"))]
     pub name: String,
-    /// 手前への高さ(ピクセル)。
+    /// Height toward the viewer, in pixels.
     pub elevation: i32,
     #[serde(default)]
     pub order: Order,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Order {
     #[default]
     Normal,
@@ -140,6 +151,7 @@ pub enum Order {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewPose {
     pub frames: u32,
@@ -154,7 +166,7 @@ impl Default for ViewPose {
         ViewPose {
             frames: 1,
             frame_ms: None,
-            playback: Playback::Loop,
+            playback: Playback::Forward,
             ground: None,
             directions: Map::new(),
         }
@@ -162,19 +174,42 @@ impl Default for ViewPose {
 }
 
 impl ViewPose {
-    /// 経過時間に対応するフレーム。
+    /// How many frames are shown before the playback repeats. For `Once`, before it stops.
+    pub fn cycle(&self) -> u32 {
+        let frames = self.frames.max(1);
+        match self.playback {
+            Playback::Forward | Playback::Reverse | Playback::Once => frames,
+            Playback::PingPong | Playback::PingPongReverse => (2 * (frames - 1)).max(1),
+        }
+    }
+
+    /// The frame at the elapsed time.
     pub fn frame_at(&self, time_ms: u64) -> u32 {
-        let frames = u64::from(self.frames.max(1));
-        let frame = time_ms / u64::from(self.frame_ms.unwrap_or(1).max(1));
+        let last = u64::from(self.frames.max(1) - 1);
+        let shown = time_ms / u64::from(self.frame_ms.unwrap_or(1).max(1));
+        let step = shown % u64::from(self.cycle());
         (match self.playback {
-            Playback::Loop => frame % frames,
-            Playback::Once => frame.min(frames - 1),
+            Playback::Forward => step,
+            Playback::Reverse => last - step,
+            // The first and last frames are not repeated where the direction turns
+            Playback::PingPong => step.min(2 * last - step),
+            Playback::PingPongReverse => last - step.min(2 * last - step),
+            Playback::Once => shown.min(last),
         }) as u32
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Playback {
-    Loop,
+    /// Repeats from the first frame to the last.
+    Forward,
+    /// Repeats from the last frame to the first.
+    Reverse,
+    /// Repeats forward and back, such as 0, 1, 2, 1.
+    PingPong,
+    /// Repeats back and forward, such as 2, 1, 0, 1.
+    PingPongReverse,
+    /// Plays forward once and stays on the last frame.
     Once,
 }

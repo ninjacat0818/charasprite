@@ -1,31 +1,36 @@
 # charasprite data format specification (draft)
 
 A sprite data format that expresses characters as combinations of components.
-Files are written in RON. In the examples, `/* */` marks places where repetition of the same shape is omitted.
-Unknown fields, and writing the same key twice in one map, are errors.
+Files are written in YAML 1.2, with the extension `.yaml`. Only drawings are plain text files (chapter 6). In the examples, comments such as `# other poses` mark places where repetition of the same structure is omitted.
+
+- Unknown fields, and writing the same key twice in one map, are errors.
+- Text that begins with `@` or `#`, such as IDs and colors, needs quotes. Names that look like another type, such as `1`, `true` or `null`, also need quotes. Only the keys of `areas` are written without them.
+- A value that is used more than once can be named with `&name` and repeated with `*name`. It means the same as writing the value again. Merge keys (`<<`) cannot be used.
+- Where a value has several forms, the name of the form is the key, as in `{Mirror: Right}`. A form without contents is only its name, as in `Hidden`.
 
 ## 1. Overview
 
 | Data | Role |
 |---|---|
 | Package | Unit of distribution. Namespace, license, dependencies |
-| Rig | Meaning that does not depend on the viewpoint. Kinds of parts, parent-child rules, how things are worn, pose names |
+| Rig | Meaning that does not depend on the viewpoint. Kinds of parts, parent-child rules, how things are worn, pose names, shared colors |
 | View | Appearance from one viewpoint. Style, directions, layers, positions, frames |
-| Body type | Agreement on the outline that bodies and clothes follow |
-| Head type | Agreement on the outline that heads, faces, hair, hats, animal ears and so on follow. Used only by rigs that have a head |
-| Palette | Replacement colors |
-| Component | A part such as a body, hair or clothes. Holds its meaning and its art for each view |
+| Shape | Agreement on the outline of a kind, which its components and the parts drawn to fit them follow. For example, a body shape is followed by bodies and clothes, and a head shape by heads, faces, hair and hats |
+| Component | A part such as a body, hair or clothes. Holds its meaning, its areas with their colors, and its art for each view |
+| Grid | The pixels or shadows of one drawing, used by the art in the file it belongs to |
 | Extra art | Adds art for another view to an existing component |
-| Character | A tree of combined components |
+| Character | The components that one character can wear, and its fixed colors |
+| Look | What a character wears: a tree of combined components with their colors |
+| Project | The packages that its characters can use |
 
 ```
 rig (humanoid)
-├─ view (humanoid-quarter) ─ QuarterView art
+├─ view (humanoid-quarter-48-48) ─ QuarterView art
 └─ view (humanoid-side)    ─ SideView art
 ```
 
 - A view belongs to one rig and has one style.
-- Components and characters belong to a rig and mean the same thing in every view.
+- Components and looks belong to a rig and mean the same thing in every view.
 - Data with different rigs is not compatible. Use separate rigs for different structures, such as humanoids and quadrupeds.
 - Rendering uses only the art of the selected view, so art in different styles never mixes.
 
@@ -38,43 +43,43 @@ rig (humanoid)
 
 - The namespace is the person or group that publishes the package.
 - `@` is required. The namespace, package and name can use only lowercase ASCII letters, digits, `-` and `_`.
-- In `package.ron`, `id` is the full package ID. In every other file that defines data, `id` is only the name, such as `coat`. Its full ID follows from the package that contains the file.
+- In `chara-package.yaml`, `id` is the full package ID. In every other YAML file, `id` is only the name, such as `coat`. Its full ID follows from the package that contains the file.
 - Always reference data by its full ID, even within the same package.
 - The folder inside the package is not part of the ID. Names must be unique within the same type of data in a package. The field that holds a reference determines the type.
 - Moving data to another package changes its ID. To move published data, keep the original and add a copy to the other package.
-- Never change the meaning of a published ID. Make compatible changes under the same ID, and give breaking changes a new ID (chapter 2).
+- An ID does not contain a version. Which version it refers to is determined by `dependencies` in the package or project that contains the reference (chapter 2).
+- Within the same major version, never change the meaning of a published ID (chapter 2).
 - Names inside a rig or view (`body`, `walk` and so on) are not IDs, so they are written without a namespace or package.
 
 ## 2. Packages
 
 ```
-winter-clothes/
-├─ package.ron
-├─ rigs/         *.ron  rigs
-├─ views/        *.ron  views
-├─ body_types/   *.ron
-├─ head_types/   *.ron
-├─ palettes/     *.ron
-├─ components/   *.ron
-├─ arts/         *.ron  extra art
-└─ images/       *.png
+winter-clothes/1/   series 1 of the package (1.x)
+├─ chara-package.yaml
+├─ rigs/         *.chara-rig.yaml        rigs
+├─ views/        *.chara-view.yaml       views
+├─ shapes/       *.chara-shape.yaml      shapes, such as body shapes and head shapes
+├─ components/   *.chara-component.yaml  components
+│  ├─ coat.chara-component.yaml
+│  └─ coat/      *.txt                   pixels and shadows used in coat.chara-component.yaml
+└─ arts/         *.chara-art.yaml        extra art
 ```
 
-Folders that are not needed can be omitted. Image paths are written from the package root.
+Folders that are not needed can be omitted. Pixels are written as text, so a package contains no images.
+The kind of data is also in the file name, so that an editor can choose a schema by the name alone, such as `*.chara-component.yaml`. The JSON Schemas are in `schemas/`. They check only one file at a time, so rules that involve other files, such as whether an ID exists or whether art must be a list, are left to the validation (chapter 10).
+The drawings of `coat.chara-component.yaml` are in the folder `coat/` next to it. The same applies to the other files with art or templates: those in `arts/` and `shapes/` (chapter 6).
 
-```ron
-// package.ron
-(
-  format: 1, // version of the data format
-  id: "@alice/winter-clothes",
-  version: "1.2.0",
-  license: "CC-BY-4.0",
-  credits: [(name: "Alice", url: "https://example.com")],
-  requires: {"@charasprite/base": "1.0.0", "@bob/bodies": "2.1.0"}, // required versions
-)
+```yaml
+# chara-package.yaml
+format: 1  # version of the data format
+id: "@alice/winter-clothes"
+version: "1.2.0"
+license: CC-BY-4.0
+credits: [{name: Alice, url: "https://example.com"}]
+dependencies: {"@charasprite/base": "1.0.0", "@bob/bodies": "2.1.0"}  # lowest versions needed
 ```
 
-`requires` lists every package whose data is referenced directly. A package needed only by another required package is not listed.
+`dependencies` lists every package whose data is referenced directly. A package needed only by one of them is not listed.
 
 ### Versions and compatibility
 
@@ -83,134 +88,157 @@ Folders that are not needed can be omitted. Image paths are written from the pac
 | Version to raise | Change |
 |---|---|
 | Patch | Fixes to mistakes in art or descriptions |
-| Minor | Added IDs, and compatible additions to rigs and views |
-| Major | Removal of published IDs |
+| Minor | Added IDs, and compatible additions to rigs, views and areas |
+| Major | Breaking changes: removal of published IDs, incompatible changes to rigs, views and areas, and moving a package in `dependencies` to another series |
 
-- `requires` gives the lowest version needed. It is satisfied by that version or any later one with the same major version.
-- Versions before `1.0.0` are prototypes and promise no compatibility. For them, `requires` is satisfied only when the minor version is also the same.
-- A breaking change to a rig or view is made under a new name such as `humanoid-2`, which gives it a new ID. Keep the original ID and add the new one in a minor version of the same package. This way, components for the old and new rigs can be loaded together.
-- Chapter 3 defines which changes to rigs and views are compatible.
+Chapter 3 defines which changes to rigs and views are compatible, and chapter 5 does so for areas.
 
-### Where packages are placed
+Versions that stay compatible with each other form a **series**.
 
-Packages are placed in a local `packages/` folder next to the character files. The path under it is the package ID.
+| Version | Series |
+|---|---|
+| `1.0.0` or later | The major version. `1.2.0` and `1.4.1` are both in `1` |
+| Before `1.0.0` | `0` and the minor version. `0.3.1` is in `0.3`. These are prototypes, so raising the minor version may break anything |
+
+- `dependencies` gives the lowest version needed. It is satisfied by that version or any later one in the same series.
+- Different series of one package are treated as different packages. They can be loaded together, and the same ID refers to different data in each of them.
+- A package can depend on only one series of another package, and cannot depend on itself.
+- A project also uses only one series of each package, so all of its characters move to a new series together.
+
+For example, suppose `@charasprite/base` 2.0.0 changes the rig `humanoid` in a breaking way.
+
+```
+@alice/winter-clothes  depends on @charasprite/base 1.0.0  → humanoid of series 1
+@bob/bodies            depends on @charasprite/base 2.0.0  → humanoid of series 2
+```
+
+- Both packages can be loaded, and characters can be made with either, in separate projects.
+- `humanoid` of series 1 and of series 2 are different rigs. Clothes for one cannot be worn with a body for the other.
+- Shapes and views belong to a rig, so they are also separate for each series, even if their files did not change.
+
+Raising the major version of a package that many others depend on splits its components into two groups until everyone follows. Prefer compatible additions, and gather breaking changes into one release.
+
+### Projects
+
+A project is a folder with `charasprite.yaml`, the characters and their looks. Packages are placed in a local `packages/` folder next to them. The path under it is the package ID followed by the series.
 
 ```
 my-characters/
-├─ hero.ron                  character
-├─ villager.ron              shares the same packages
+├─ charasprite.yaml              the packages that the characters can use
+├─ hero.chara.yaml               character
+├─ hero-normal.chara-look.yaml   look of hero
+├─ hero-winter.chara-look.yaml   another look of hero
+├─ villager.chara.yaml           shares the same packages
+├─ villager-normal.chara-look.yaml
 └─ packages/
    ├─ @charasprite/
    │  └─ base/
-   │     ├─ package.ron      id: "@charasprite/base"
-   │     └─ rigs/humanoid.ron
+   │     ├─ 1/
+   │     │  ├─ chara-package.yaml   id: "@charasprite/base", version: "1.3.0"
+   │     │  └─ rigs/humanoid.chara-rig.yaml
+   │     └─ 2/
+   │        ├─ chara-package.yaml   id: "@charasprite/base", version: "2.0.1"
+   │        └─ rigs/humanoid.chara-rig.yaml
    ├─ @bob/
    │  └─ bodies/
-   │     ├─ package.ron      id: "@bob/bodies"
-   │     └─ components/body-a.ron
+   │     └─ 2/
+   │        ├─ chara-package.yaml   id: "@bob/bodies", version: "2.1.0"
+   │        └─ components/body-a.chara-component.yaml
    └─ @alice/
       └─ winter-clothes/
-         ├─ package.ron      id: "@alice/winter-clothes"
-         ├─ components/coat.ron
-         └─ images/coat.png
+         └─ 1/
+            ├─ chara-package.yaml   id: "@alice/winter-clothes", version: "1.2.0"
+            ├─ components/coat.chara-component.yaml
+            └─ components/coat/stand/down/0.pixels.txt
 ```
 
-- The `id` in `package.ron` must match the folder path under `packages/`.
-- Each file defines one piece of data, and its file name without `.ron` must match its `id`. The data with `id: "coat"` is in `coat.ron`.
-- Only one version of each package can be placed. Characters that need different versions are kept in separate folders, each with its own `packages/`.
+- The folder path under `packages/` must match the `id` and the series of the `version` in `chara-package.yaml`. The folder is `1`, not `1.3.0`.
+- The file name of a character ends with `.chara.yaml`, and that of a look with `.chara-look.yaml`. What comes before it is the name of the character or the look, and is free. They have no `id`, because they are not referenced from other projects.
+- Characters and looks are read only from the folder that contains `charasprite.yaml`, not from the folders in it. Other files there are ignored.
+- Each YAML file in a package defines one piece of data, and its file name is its `id`, `.chara-`, the kind of data and `.yaml`. The component with `id: coat` is in `coat.chara-component.yaml`.
+- Only one version of each series is placed. Later versions of a series can replace earlier ones, so the latest is enough.
 
-For example, `component: "@alice/winter-clothes/coat"` refers to `packages/@alice/winter-clothes/components/coat.ron`.
-Characters contain only IDs, never the paths of packages. How packages are obtained and put in `packages/` is not defined here.
+For example, in a project whose `dependencies` has `"@alice/winter-clothes": "1.2.0"`, `component: "@alice/winter-clothes/coat"` refers to `packages/@alice/winter-clothes/1/components/coat.chara-component.yaml`.
+Characters and looks contain only IDs, never versions or the paths of packages. How packages are obtained and put in `packages/` is not defined here.
 
 ### Loading steps
 
-1. Read the `package.ron` of every package in `packages/` and sort the packages by `requires`.
-2. Validate and register rigs, views, body types, head types, palettes, components and extra art, in that order.
+1. Read the `chara-package.yaml` of every package in `packages/` and sort the packages by `dependencies`.
+2. Read the pixels of the drawings, but not the shadows. Validate and register rigs, views, shapes, components and extra art, in that order.
 3. Exclude only the packages that have problems and the packages that depend on them, and list the reasons.
-4. Assemble characters. Report all missing assets together, with the packages they need, which are known from their IDs.
+4. Read `charasprite.yaml`, the characters and the looks, and assemble them. Report all missing assets together, with the packages they need, which are known from their IDs. If the root component is missing, the rig is unknown, so the rules of the rig are not checked and its package is not reported.
+5. Read shadows when they are first needed, to draw `Drawn` shadows (chapter 7).
 
 ## 3. Rigs and views
 
 This chapter defines the format rules shared by every rig.
 The names and numbers of kinds, slots, tiers, regions, states, poses, layers and so on are not fixed by the format. The rig and view data define them.
+Values fixed by the format are written in CapitalCase, such as `Down` and `Many`. Names defined by a rig, view or component, such as `stand`, `body` and `cloth`, can use only lowercase ASCII letters, digits, `-` and `_`.
 Chapter 4 gives the concrete definition for humanoids.
 
 ### Rigs
 
 The following example is a rig for a slime, which has no head.
 
-```ron
-// in the package @carol/slimes
-(
-  id: "slime",
-  poses: {
-    "stand": (),
-    "jump":  (),
-    "squash": (fallback: "stand"), // pose added later
-  },
-  default_pose: "stand",
-  color_groups: {
-    "gel":    (size: 4, scope: Character),
-    "fabric": (size: 4, scope: Component),
-  },
-  wear: (
-    tiers: ["inner", "outer"], // innermost first
-    regions: ["top"],
-  ),
-  root: "body",
-  // head is omitted: head types are not used
-  kinds: {
-    "body": (by_pose: true, slots: {
-      "eyes": (accepts: ["eyes"], count: One),
-      "hat":  (accepts: ["hat"], count: Many),
-    }),
-    "eyes": (),
-    "hat": (by_body: true, wearable: ["top"]),
-  },
-)
+```yaml
+# in the package @carol/slimes
+id: slime
+poses:
+  stand: {}
+  jump:  {}
+  squash: {fallback: stand}  # pose added later
+default_pose: stand
+shared_colors: {gel: "#7CC96B"}
+wear:
+  tiers: [inner, outer]  # innermost first
+  regions: [top]
+root: body
+# head is omitted: views have no neck
+kinds:
+  body:
+    by_pose: true
+    slots:
+      eyes: {accepts: [eyes], count: One}
+      hat:  {accepts: [hat], count: Many}
+  eyes: {}
+  hat: {fits: body, wearable: [top]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `poses`, `default_pose` | Pose names, and the base pose. `fallback` is the pose used instead when a pose is not supported |
-| `color_groups` | Color groups. `size` is the number of colors, and `scope` is the unit that chooses the color (`Character` is shared by the whole character, `Component` is per component) |
+| `shared_colors` | Colors shared by the whole character, such as skin. The value is the color used when neither the character nor the look chooses one |
 | `wear` | Tiers (listed from the innermost) and regions |
-| `root` | The kind at the root of the tree. Determines the body type |
-| `head` | The kind that determines the head type. Omitted in rigs without a head |
+| `root` | The kind at the root of the tree |
+| `head` | The kind drawn at the `neck` of the view. Omitted in rigs without a head |
 | `kinds` | Component kinds and the slots of each |
 
 Do not write anything that changes with the viewpoint in a rig, such as directions, positions or frames.
 
 ### Views
 
-```ron
-(
-  id: "slime-side",
-  rig: "@carol/slimes/slime",
-  style: SideView, // QuarterView | Isometric | TopDown | SideView | Portrait
-  canvas: (32, 32),
-  ground: (16, 30),
-  // neck is omitted: the rig has no head
-  anchors: { // kind → slot → position of the child's base
-    "body": {
-      "eyes": (18, 20),
-      "hat":  (16, 12),
-    },
-  },
-  directions: {
-    Right: Layers([ // rearmost first
-      (name: "body", elevation: 0),
-      (name: "eyes", elevation: 1),
-      (name: "hat",  elevation: 2),
-    ]),
-    Left: Mirror(Right), // Right flipped horizontally
-  },
-  poses: {
-    "stand": (), // frames: 1 when omitted
-    "jump":  (frames: 4, frame_ms: 100, playback: Once), // Loop | Once
-    // "squash" is omitted: this view draws it as stand
-  },
-)
+```yaml
+id: slime-side
+rig: "@carol/slimes/slime"
+style: SideView  # QuarterView | Isometric | TopDown | SideView | Portrait
+canvas: [32, 32]
+ground: [16, 30]
+# neck is omitted: the rig has no head
+anchors:  # kind → slot → position of the child's base
+  body:
+    eyes: [18, 20]
+    hat:  [16, 12]
+directions:
+  Right:
+    Layers:  # rearmost first
+      - {name: body, elevation: 0}
+      - {name: eyes, elevation: 1}
+      - {name: hat,  elevation: 2}
+  Left: {Mirror: Right}  # Right flipped horizontally
+poses:
+  stand: {}  # frames: 1 when omitted
+  jump:  {frames: 4, frame_ms: 100, playback: Once}  # Forward | Reverse | PingPong | PingPongReverse | Once
+  # "squash" is omitted: this view draws it as stand
 ```
 
 | Field | Meaning |
@@ -231,7 +259,7 @@ Do not write anything that changes with the viewpoint in a rig, such as directio
 
 ### Portraits and thumbnails
 
-There are two ways to show a character's face in a list or a conversation. Both use the same character file, so changes of clothes and colors appear as they are.
+There are two ways to show a character's face in a list or a conversation. Both use the same look, so changes of clothes and colors appear as they are.
 
 | Way | When to use it |
 |---|---|
@@ -253,30 +281,27 @@ There are two ways to show a character's face in a list or a conversation. Both 
 
 The following view shows only the upper body.
 
-```ron
-(
-  id: "humanoid-portrait",
-  rig: "@charasprite/base/humanoid",
-  style: Portrait,
-  canvas: (128, 128),
-  // ground is omitted: the feet are not shown
-  neck: (64, 88),
-  default_pose_only: true,
-  omits: ["tail", "wings", "held_right", "held_left", "carried"],
-  directions: {
-    Down: Layers([ // rearmost first
-      (name: "hair_back",     elevation: 0),
-      (name: "body",          elevation: 1),
-      (name: "clothes",       elevation: 2),
-      (name: "head",          elevation: 3),
-      (name: "face",          elevation: 4),
-      (name: "hair_front",    elevation: 5),
-      (name: "feature_front", elevation: 6),
-      (name: "hat_front",     elevation: 7),
-    ]),
-  },
-  poses: {"stand": ()},
-)
+```yaml
+id: humanoid-portrait
+rig: "@charasprite/base/humanoid"
+style: Portrait
+canvas: [128, 128]
+# ground is omitted: the feet are not shown
+neck: [64, 88]
+default_pose_only: true
+omits: [tail, wings, held_right, held_left, carried]
+directions:
+  Down:
+    Layers:  # rearmost first
+      - {name: hair_back,     elevation: 0}
+      - {name: body,          elevation: 1}
+      - {name: clothes,       elevation: 2}
+      - {name: head,          elevation: 3}
+      - {name: face,          elevation: 4}
+      - {name: hair_front,    elevation: 5}
+      - {name: feature_front, elevation: 6}
+      - {name: hat_front,     elevation: 7}
+poses: {stand: {}}
 ```
 
 - A component of a kind in `omits` is not drawn, and neither are its children. Its `covers` have no effect. It needs no art for the view, and art for the view cannot be written.
@@ -303,11 +328,18 @@ A child is drawn with its base at the `anchors` position, and the parent writes 
 | Setting | Meaning |
 |---|---|
 | `by_pose` | Each view requires art for every pose without `fallback`. Without this setting, or in a view with `default_pose_only`, only `default_pose` is required |
-| `by_body` | Has art for each body type |
-| `by_head` | Has art for each head type. Can be used only when the rig has `head` |
+| `fits` | The kind it is made to fit, such as `fits: body` for clothes. It has separate art for each shape of that kind |
 | `wearable` | Has a tier and regions. The value lists the regions it may occupy |
 | `tiers` | List of tiers it may use. All tiers when omitted |
 | `states` | States that are switched by the influence of other components |
+
+### Art for each shape
+
+With `fits`, a component has separate art for each shape (chapter 5) of another kind, called the base kind here. Any kind of the rig can be the base kind, and different kinds can use different ones.
+
+- The shapes are those of the nearest component of the base kind above it in the tree. The component itself does not count.
+- A kind with `fits` can be placed only under its base kind.
+- Every component of a base kind has `shapes`.
 
 ### Pose fallback
 
@@ -328,18 +360,26 @@ When a `by_pose` component supports a pose that has `fallback`, write that pose 
 
 - Directions are chosen from `Down`, `Up`, `Left`, `Right` and the four diagonals (`DownLeft`, `UpLeft`, `UpRight`, `DownRight`). `SideView` can use only `Left` and `Right`.
 - `order` is `Normal` when omitted. `Reversed` reverses the entire drawing order within that layer.
-- `elevation` is the height toward the viewer, in pixels, and is used to calculate cast shadows.
-- With `playback: Loop` the frames repeat, and with `Once` the last frame stays.
+- `elevation` is the height toward the viewer, in pixels. It is used only to calculate `Computed` shadows (chapter 8). What is in front is decided by the order of the layers.
+- `playback` is the order of the frames. It is `Forward` when omitted. All values except `Once` repeat.
+
+  | `playback` | Order of 3 frames |
+  |---|---|
+  | `Forward` | 0, 1, 2, 0, 1, 2, … |
+  | `Reverse` | 2, 1, 0, 2, 1, 0, … |
+  | `PingPong` | 0, 1, 2, 1, 0, 1, … |
+  | `PingPongReverse` | 2, 1, 0, 1, 2, 1, … |
+  | `Once` | 0, 1, 2, 2, 2, 2, … |
 
 ### Heads
 
 The following rules apply only when the rig specifies `head`.
 
 - A component of the kind given in `head` is drawn with its base at `neck`. The body writes how far its own neck is from `neck` in the `offsets` of the slot that holds the head.
-- There is no type compatibility check between heads and bodies. Head-to-body proportions are not validated either.
+- There is no shape compatibility check between heads and bodies. Head-to-body proportions are not validated either.
 - `offsets` move only the position. For poses where the angle of the head changes, such as lying down, provide art for that pose for the head and its children as well.
 
-A rig that omits `head` cannot use `neck`, `by_head`, `head_types`, `ByHead` or head types.
+A rig that omits `head` cannot use `neck`.
 Eyes, mouths and so on are attached directly to slots of `root`.
 
 ### Layered clothing and regions
@@ -350,16 +390,17 @@ Eyes, mouths and so on are attached directly to slots of `root`.
 
 ### Compatible changes
 
-Only the following changes can be made to a published rig or view under the same ID. Any change not listed here is treated as breaking.
+Only the following changes can be made to a published rig or view within the same series. Any change not listed here is treated as breaking, and needs a new series (chapter 2).
 
 | Data | Compatible change |
 |---|---|
-| Rig | Adding a kind |
+| Rig | Adding a kind. Its `fits` cannot be an existing kind that was not a base kind before, because the components of that kind may have no `shapes` |
 | | Adding an `Optional` or `Many` slot |
 | | Adding a kind to the `accepts` of a slot |
 | | Adding a pose with `fallback` |
-| | Adding states, color groups, tiers or regions. The order of existing tiers does not change |
+| | Adding states, shared colors, tiers or regions. The order of existing tiers does not change |
 | | Adding to the `wearable` and `tiers` of a kind |
+| | Changing the value of a shared color. As with the colors of areas, only the appearance changes |
 | View | Adding a pose with `fallback` |
 | | Adding a layer. The order and `elevation` of existing layers do not change |
 | | Adding a direction that is a `Mirror` of another direction |
@@ -368,9 +409,8 @@ Only the following changes can be made to a published rig or view under the same
 
 Besides removals, renames and changes of meaning, breaking changes include the following.
 
-- Adding a `One` slot. Existing characters have nothing in it.
+- Adding a `One` slot. Existing looks have nothing in it.
 - Adding a pose without `fallback`. Existing views, bodies and clothes have no art for it.
-- Changing the `size` of a color group. Existing palettes no longer match.
 - Changing `canvas`, `ground`, `neck`, the positions of existing `anchors`, or frame counts. Existing art no longer lines up.
 - Changing `omits` or `default_pose_only`. Existing art is no longer used, or art is missing.
 
@@ -382,148 +422,130 @@ Additions have the following limits.
 
 ## 4. Standard humanoid
 
-Definitions of the standard rig `@charasprite/base/humanoid` and the view `@charasprite/base/humanoid-quarter`.
+Definitions of the standard rig `@charasprite/base/humanoid` and the view `@charasprite/base/humanoid-quarter-48-48`.
 The names and rules in this chapter are only for this humanoid and do not apply to other rigs.
 
 ### Humanoid rig
 
-```ron
-(
-  id: "humanoid",
-  poses: {"stand": (), "sit": (), "walk": ()},
-  default_pose: "stand",
-  color_groups: {
-    "skin":   (size: 4, scope: Character),
-    "hair":   (size: 4, scope: Component), // also used for the fur of animal ears and tails
-    "horn":   (size: 4, scope: Component),
-    "scale":  (size: 4, scope: Component), // reptile or dragon scales
-    "wing":   (size: 4, scope: Component), // feathers and wing membranes
-    "fabric": (size: 4, scope: Component), // also used for leather
-    "metal":  (size: 4, scope: Component),
-    "wood":   (size: 4, scope: Component),
-  },
-  wear: (
-    tiers: ["underwear", "inner", "middle", "outer"], // innermost first
-    regions: [
-      "head", "neck", "torso", "arms", "hands", "legs", "feet",
-      "grip_right", "grip_left", // inside the hand; gloves use hands
-    ],
-  ),
-  root: "body",
-  head: "head", // kind that determines the head type
-  kinds: {
-    "body": (by_pose: true, slots: {
-      "head":   (accepts: ["head"], count: One),
-      "outfit": (accepts: ["clothes"], count: Many), // innermost first
-      "tail":   (accepts: ["tail"], count: Optional),
-      "wings":  (accepts: ["wings"], count: Optional),
-      "right_hand": (accepts: ["held_right"], count: Optional),
-      "left_hand":  (accepts: ["held_left"], count: Optional),
-      "back":       (accepts: ["carried"], count: Many),
-    }),
-    "head": (slots: {
-      "face":     (accepts: ["face"], count: One),
-      "hair":     (accepts: ["hair"], count: Optional),
-      "features": (accepts: ["head_feature"], count: Many), // animal ears and horns
-      "headwear": (accepts: ["headwear"], count: Many),
-    }),
-    "clothes": (
-      by_pose: true, by_body: true,
-      wearable: ["neck", "torso", "arms", "hands", "legs", "feet"], // cannot occupy head
-      slots: {
-        "decoration": (accepts: ["accessory"], count: Many),
-      },
-    ),
-    "headwear": (by_head: true, wearable: ["head", "neck"]),
-    "hair": (by_head: true, states: ["pressed", "hooded"]),
-    "face": (by_head: true),
-    "head_feature": (by_head: true, states: ["pressed", "hooded"]),
-    "tail": (states: ["tucked"]),
-    "wings": (states: ["folded"]),
-    "held_right": (tiers: ["outer"], wearable: ["grip_right", "grip_left"]),
-    "held_left":  (tiers: ["outer"], wearable: ["grip_left"]),
-    "carried": (),
-    "accessory": (),
-  },
-)
+```yaml
+id: humanoid
+poses: {stand: {}, sit: {fallback: stand}, walk: {}, run: {fallback: walk}}
+default_pose: stand
+shared_colors:  # used when neither the character nor the look chooses one
+  skin: "#F0B090"
+  skin_outline: "#8A4B3C"
+wear:
+  tiers: [underwear, inner, middle, outer]  # innermost first
+  regions: [
+    head, neck, torso, arms, hands, legs, feet,
+    grip_right, grip_left,  # inside the hand; gloves use hands
+  ]
+root: body
+head: head  # kind drawn at the neck of the view
+kinds:
+  body:
+    by_pose: true
+    slots:
+      head:   {accepts: [head], count: One}
+      outfit: {accepts: [clothes], count: Many}  # innermost first
+      tail:   {accepts: [tail], count: Optional}
+      wings:  {accepts: [wings], count: Optional}
+      right_hand: {accepts: [held_right], count: Optional}
+      left_hand:  {accepts: [held_left], count: Optional}
+      back:       {accepts: [carried], count: Many}
+  head:
+    slots:
+      face:     {accepts: [face], count: One}
+      hair:     {accepts: [hair], count: Optional}
+      features: {accepts: [head_feature], count: Many}  # animal ears and horns
+      headwear: {accepts: [headwear], count: Many}
+  clothes:
+    by_pose: true
+    fits: body
+    wearable: [neck, torso, arms, hands, legs, feet]  # cannot occupy head
+    slots:
+      decoration: {accepts: [accessory], count: Many}
+  headwear: {fits: head, wearable: [head, neck]}
+  hair: {fits: head, states: [pressed, hooded]}
+  face: {fits: head}
+  head_feature: {fits: head, states: [pressed, hooded]}
+  tail: {states: [tucked]}
+  wings: {states: [folded]}
+  held_right: {tiers: [outer], wearable: [grip_right, grip_left]}
+  held_left:  {tiers: [outer], wearable: [grip_left]}
+  carried: {}
+  accessory: {}
 ```
 
 ### Quarter view
 
-```ron
-(
-  id: "humanoid-quarter",
-  rig: "@charasprite/base/humanoid",
-  style: QuarterView, // QuarterView | Isometric | TopDown | SideView | Portrait
-  canvas: (64, 64), // area that positions are based on; art may extend beyond it
-  ground: (32, 60), // center of the feet
-  neck: (32, 24),   // base of the neck; every head is drawn aligned to this position
-  anchors: { // kind → slot → position of the child's base
-    "body": {
-      "tail":  (32, 42),
-      "wings": (32, 32),
-      "right_hand": (24, 42),
-      "left_hand":  (40, 42),
-      "back":  (32, 32),
-    },
-  },
-  crops: { // areas for thumbnails and so on
-    "face": (origin: Neck, at: (-14, -22), size: (28, 28)),
-  },
-  directions: {
-    Down: Layers([ // rearmost first
-      (name: "held_back",     elevation: 0), // handheld items
-      (name: "hair_outer",    elevation: 0),
-      (name: "hat_back",      elevation: 0),
-      (name: "feature_back",  elevation: 0), // animal ears and horns
-      (name: "hair_back",     elevation: 0),
-      (name: "wings_back",    elevation: 0),
-      (name: "tail_back",     elevation: 0),
-      (name: "carry_back",    elevation: 0), // items carried on the back
-      (name: "clothes_back",  elevation: 1, order: Reversed),
-      (name: "body",          elevation: 2),
-      (name: "clothes_front", elevation: 3),
-      (name: "carry_front",   elevation: 3),
-      (name: "tail_front",    elevation: 4),
-      (name: "wings_front",   elevation: 4),
-      (name: "head",          elevation: 4),
-      (name: "face",          elevation: 4),
-      (name: "hair_front",    elevation: 5),
-      (name: "feature_front", elevation: 6),
-      (name: "hat_front",     elevation: 7),
-      (name: "held_front",    elevation: 8),
-    ]),
-    Up: Layers([
-      (name: "held_front",    elevation: 0),
-      (name: "hat_front",     elevation: 0),
-      (name: "feature_front", elevation: 0),
-      (name: "hair_front",    elevation: 0),
-      (name: "face",          elevation: 1),
-      (name: "wings_front",   elevation: 1),
-      (name: "tail_front",    elevation: 1),
-      (name: "carry_front",   elevation: 1),
-      (name: "clothes_front", elevation: 1, order: Reversed),
-      (name: "body",          elevation: 2),
-      (name: "clothes_back",  elevation: 3),
-      (name: "carry_back",    elevation: 4),
-      (name: "tail_back",     elevation: 4),
-      (name: "wings_back",    elevation: 4),
-      (name: "head",          elevation: 4),
-      (name: "hair_back",     elevation: 5),
-      (name: "feature_back",  elevation: 6),
-      (name: "hat_back",      elevation: 7),
-      (name: "hair_outer",    elevation: 8),
-      (name: "held_back",     elevation: 8),
-    ]),
-    Right: Layers([ /* same as Down */ ]),
-    Left: Mirror(Right), // Right flipped horizontally
-  },
-  poses: { // ground and directions can be overridden per pose
-    "stand": (), // frames: 1 when omitted
-    "sit":   (ground: (32, 56)),
-    "walk":  (frames: 4, frame_ms: 120, playback: Loop), // Loop | Once
-  },
-)
+```yaml
+id: humanoid-quarter-48-48
+rig: "@charasprite/base/humanoid"
+style: QuarterView  # QuarterView | Isometric | TopDown | SideView | Portrait
+canvas: [48, 48]    # area that positions are based on; art may extend beyond it
+ground: [24, 44]    # center of the feet
+neck: [24, 22]      # base of the neck; every head is drawn aligned to this position
+anchors:  # kind → slot → position of the child's base
+  body:
+    tail:  [24, 34]
+    wings: [24, 28]
+    right_hand: [16, 34]
+    left_hand:  [32, 34]
+    back:  [24, 28]
+crops:  # areas for thumbnails and so on
+  face: {origin: Neck, at: [-14, -22], size: [28, 28]}
+directions:
+  Down: &down
+    Layers:  # rearmost first
+      - {name: held_back,     elevation: 0}  # handheld items
+      - {name: hair_outer,    elevation: 0}
+      - {name: hat_back,      elevation: 0}
+      - {name: feature_back,  elevation: 0}  # animal ears and horns
+      - {name: hair_back,     elevation: 0}
+      - {name: wings_back,    elevation: 0}
+      - {name: tail_back,     elevation: 0}
+      - {name: carry_back,    elevation: 0}  # items carried on the back
+      - {name: clothes_back,  elevation: 1, order: Reversed}
+      - {name: body,          elevation: 2}
+      - {name: clothes_front, elevation: 3}
+      - {name: carry_front,   elevation: 3}
+      - {name: tail_front,    elevation: 4}
+      - {name: wings_front,   elevation: 4}
+      - {name: head,          elevation: 4}
+      - {name: face,          elevation: 4}
+      - {name: hair_front,    elevation: 5}
+      - {name: feature_front, elevation: 6}
+      - {name: hat_front,     elevation: 7}
+      - {name: held_front,    elevation: 8}
+  Up:
+    Layers:
+      - {name: held_front,    elevation: 0}
+      - {name: hat_front,     elevation: 0}
+      - {name: feature_front, elevation: 0}
+      - {name: hair_front,    elevation: 0}
+      - {name: face,          elevation: 1}
+      - {name: wings_front,   elevation: 1}
+      - {name: tail_front,    elevation: 1}
+      - {name: carry_front,   elevation: 1}
+      - {name: clothes_front, elevation: 1, order: Reversed}
+      - {name: body,          elevation: 2}
+      - {name: clothes_back,  elevation: 3}
+      - {name: carry_back,    elevation: 4}
+      - {name: tail_back,     elevation: 4}
+      - {name: wings_back,    elevation: 4}
+      - {name: head,          elevation: 4}
+      - {name: hair_back,     elevation: 5}
+      - {name: feature_back,  elevation: 6}
+      - {name: hat_back,      elevation: 7}
+      - {name: hair_outer,    elevation: 8}
+      - {name: held_back,     elevation: 8}
+  Right: *down  # same as Down
+  Left: {Mirror: Right}  # Right flipped horizontally
+poses:  # ground and directions can be overridden per pose
+  stand: {}  # frames: 1 when omitted
+  sit:   {ground: [24, 40]}
+  walk:  {frames: 4, frame_ms: 120, playback: Forward}  # Forward | Reverse | PingPong | PingPongReverse | Once
 ```
 
 Layer names describe positions relative to the body, not front and back on the screen. `clothes_back` always means the back side of the clothes.
@@ -548,8 +570,8 @@ Layer names describe positions relative to the body, not front and back on the s
 - A pair of wings, or multiple tails, is drawn as one component.
 - They are normally drawn in `tail_back` and `wings_back`. A tail wrapped around the front of the body is drawn in `tail_front`, and a wing that comes toward the viewer when facing sideways is drawn in `wings_front`.
 - The back layers are outside the clothes, so they appear over the clothes when seen from behind. Clothes do not need holes.
-- They have no art per body type. Differences in the base position between body types are adjusted with the `offsets` of the body.
-- Only `default_pose` art is required. In other poses only the base moves. Provide art for poses where they should sway, and for poses such as `sit` where the shape changes.
+- They have no art per body shape. Differences in the base position between body shapes are adjusted with the `offsets` of the body.
+- Only `default_pose` art is required. In other poses only the base moves. Provide art for poses where they should sway, and for poses such as `sit` where the outline changes.
 - They have no regions, so overlaps with clothes are not validated.
 
 ### Handheld items
@@ -566,7 +588,7 @@ Layer names describe positions relative to the body, not front and back on the s
 
 - Bags, quivers, and swords or shields hung on the back are `carried` and attach to the `back` slot of the body.
 - The main part is drawn in `carry_back` and the shoulder straps in `carry_front`. Both are outside the clothes.
-- They have no art per body type. Bags whose straps should follow the body type, and items worn at the waist, are made as `clothes` with empty `regions`.
+- They have no art per body shape. Bags whose straps should follow the body shape, and items worn at the waist, are made as `clothes` with empty `regions`.
 - A sword in the hand and a sword on the back are separate components, and drawing or sheathing is expressed by swapping them.
 - Overlaps with wings and tails are not validated.
 
@@ -574,395 +596,467 @@ Layer names describe positions relative to the body, not front and back on the s
 
 Clothes reach up to the neck, and anything that covers the head is `headwear`. A lowered hood is drawn as part of the clothes, and a raised hood is a separate `headwear`.
 
-## 5. Body types, head types and palettes
+## 5. Shapes and areas
 
-```ron
-// Body type
-(
-  id: "slim",
-  rig: "@charasprite/base/humanoid",
-  templates: { // optional
-    "@charasprite/base/humanoid-quarter": { /* pose → direction → reference outline */ },
-  },
-)
+### Shapes
+
+A **shape** is an agreement on the outline of a kind. A shape of the kind `body` is called a body shape, and one of the kind `head` a head shape.
+
+```yaml
+# Body shape
+id: slim
+rig: "@charasprite/base/humanoid"
+kind: body  # the kind whose components can satisfy it
+templates:  # optional
+  "@charasprite/base/humanoid-quarter-48-48": {}  # pose → direction → reference outline, written as a mask
 ```
 
-Body types and head types mean the same thing in every view.
-Create separate body types only for differences that require clothes to be redrawn.
-The namespace of a body type is that of whoever defined the standard, not of the author of a body.
+Shapes mean the same thing in every view.
+Create separate shapes only for differences that require the parts that fit that kind to be redrawn: clothes for body shapes, and faces, hair, hats, animal ears and so on for head shapes.
+The namespace of a shape is that of whoever defined the standard, not of the author of a body or head.
+Shapes of every kind are in `shapes/`, so their names must be unique in the package even if their kinds differ.
 
-```ron
-// Head type
-(
-  id: "round",
-  rig: "@charasprite/base/humanoid",
-  templates: { /* same shape as body types; optional */ },
-)
+```yaml
+# Head shape
+id: round
+rig: "@charasprite/base/humanoid"
+kind: head
 ```
 
-Head types are used only by rigs that have `head`.
-Create separate head types only for differences that require faces, hair, hats, animal ears and so on to be redrawn.
+### Areas
 
-```ron
-// Palette
-(
-  id: "fabric-red",
-  rig: "@charasprite/base/humanoid",
-  group: "fabric",
-  colors: ["#4A1B22", "#7C2F3A", "#B34F5C", "#E08F9A"], // always darkest first
-)
+An **area** is a part of a component with one meaning and one color, such as the outline, the cloth or the buttons.
+Art does not contain colors. Each pixel holds the index of an area, and `areas` gives the meaning of the index.
+
+```yaml
+# areas of a component
+1: {name: outline, color: "#1C2748"}
+2: {name: cloth,   color: "#4A6BA8"}
+3: {name: neck,    shared: skin}  # a shared color of the rig
 ```
+
+- An index is one character: `1` to `9`, then `a` to `z`. There can be up to 35 areas. `0` is not used. Indices do not have to be consecutive.
+- An index means the same thing in every view, pose, direction and extra art of the component.
+- `name` uses only lowercase ASCII letters, digits, `-` and `_`, and is unique within the component. Looks choose colors by this name.
+- Each area has either `color` or `shared`. `color` is used unless the look changes it. `shared` is the name of a shared color of the rig, and follows the whole character.
+- Do not make an area for a shadow. Shadows are written separately (chapter 6), and their colors are calculated.
+
+Within the same series, the following changes to `areas` are compatible.
+
+| Change | Compatible |
+|---|---|
+| Adding an area at an index that is not used | Yes |
+| Changing `color` | Yes |
+| Removing an area, or changing its index or `name` | No. Extra art refers to the index, and looks to the name |
+| Changing `shared`, or switching between `color` and `shared` | No |
 
 ## 6. Components
 
-`kind`, `wear`, `colors`, `body_types` and `head_types` mean the same thing in every view.
+`kind`, `wear`, `areas` and `shapes` mean the same thing in every view.
 Art is written per view in `views`. A component does not have to support every view.
 All of the following examples are for the humanoid and quarter view of chapter 4. The names of kinds and layers depend on the rig and view.
 The coat and cap are in the package `@alice/winter-clothes`, and the coat's side view art is in `@bob/side-arts`. The others are in `@bob/bodies`.
 
 ### Bodies
 
-```ron
-(
-  id: "body-a", rig: "@charasprite/base/humanoid", kind: "body",
-  body_types: ["@bob/bodies/slim", "@charasprite/base/slim"], // body types it satisfies, in order of preference
-  colors: {"skin": (group: "skin", base: "@charasprite/base/skin-light")},
-  views: {
-    "@charasprite/base/humanoid-quarter": Common((
-      parts: [
-        (layer: "body", images: {
-          "stand": {
-            Down:  Image(path: "images/body_down.png"),
-            Up:    Image(path: "images/body_up.png"),
-            Right: Image(path: "images/body_right.png"),
-          },
-          "walk": {
-            Down:  Sheet(path: "images/body_walk.png", row: 0),
-            Up:    Sheet(path: "images/body_walk.png", row: 1),
-            Right: Sheet(path: "images/body_walk.png", row: 2),
-          },
-          /* "sit" */
-        }),
-      ],
-      offsets: { // how many pixels to move the child
-        "head": { // offset from neck; children of the head move with it
-          "stand": {Down: Fixed(0, 0), Up: Fixed(0, 0), Right: Fixed(0, 0)},
-          "sit":   {Down: Fixed(0, 10), Up: Fixed(0, 10), Right: Fixed(0, 10)},
-          "walk":  {Down: Frames([(0, 0), (0, -1), (0, 0), (0, -1)]), /* Up, Right */},
-        },
-        "tail": { // offset from the slot's anchor
-          "stand": {Down: Fixed(0, 0), Up: Fixed(0, 0), Right: Fixed(-4, 0)},
-          /* other poses */
-        },
-        "right_hand": {
-          "walk": {Down: Frames([(0, 0), (0, -2), (0, 0), (0, 1)]), /* Up, Right */},
-          /* other poses */
-        },
-        /* "wings", "left_hand" and "back" have the same shape. "outfit" has no offset, so it is omitted */
-      },
-    )),
-  },
-)
+```yaml
+id: body-a
+rig: "@charasprite/base/humanoid"
+kind: body
+shapes: ["@bob/bodies/slim", "@charasprite/base/slim"]  # body shapes it satisfies, in order of preference
+areas:
+  1: {name: outline, shared: skin_outline}
+  2: {name: skin,    shared: skin}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: body
+        art:
+          stand:
+            Down:  {name: stand/down, at: [[16, 20]]}  # body-a/stand/down/0.pixels.txt
+            Up:    {name: stand/up, at: [[16, 20]]}
+            Right: {name: stand/right, at: [[16, 20]]}
+          walk:
+            Down:
+              name: walk/down
+              order: [0, 1, 2, 1]  # the number of the drawing for each frame of the pose
+              at: [[16, 20], [16, 19], [16, 20], [16, 19]]
+            Up: {name: walk/down, order: [2, 1, 0, 1], at: [[16, 20], [16, 19], [16, 20], [16, 19]]}
+            # Right
+          # "sit"
+    offsets:  # slot → pose → direction → how many pixels to move the child, for each frame
+      head:  # offset from neck; children of the head move with it
+        stand: {Down: [[0, 0]], Up: [[0, 0]], Right: [[0, 0]]}
+        sit:   {Down: [[0, 4]], Up: [[0, 4]], Right: [[0, 4]]}
+        walk:  {Down: [[0, 0], [0, -1], [0, 0], [0, -1]]}  # Up, Right
+      tail:  # offset from the slot's anchor
+        stand: {Down: [[0, 0]], Up: [[0, 0]], Right: [[-4, 0]]}
+        # other poses
+      right_hand:
+        walk: {Down: [[0, 0], [0, -2], [0, 0], [0, 1]]}  # Up, Right
+        # other poses
+      # "wings", "left_hand" and "back" have the same structure. "outfit" has no offset, so it is omitted
 ```
 
-Only the kind given in `root` has `body_types`.
+`shapes` is required for kinds that another kind refers to in `fits`, and optional for the others. Every shape in it must be for the component's own kind.
 
 ### Heads
 
-```ron
-(
-  id: "head-a", rig: "@charasprite/base/humanoid", kind: "head",
-  head_types: ["@charasprite/base/round"], // head types it satisfies, in order of preference
-  colors: {"skin": (group: "skin", base: "@charasprite/base/skin-light")},
-  views: {
-    "@charasprite/base/humanoid-quarter": Common((
-      parts: [
-        (layer: "head", images: {
-          "stand": {
-            Down:  Image(path: "images/head_down.png"),
-            Up:    Image(path: "images/head_up.png"),
-            Right: Image(path: "images/head_right.png"),
-          },
-        }),
-      ],
-    )),
-  },
-)
+```yaml
+id: head-a
+rig: "@charasprite/base/humanoid"
+kind: head
+shapes: ["@charasprite/base/round"]  # head shapes it satisfies, in order of preference
+areas:
+  1: {name: outline, shared: skin_outline}
+  2: {name: skin,    shared: skin}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: head
+        art:
+          stand:
+            Down:  {name: stand/down, at: [[16, 6]]}
+            Up:    {name: stand/up, at: [[16, 6]]}
+            Right: {name: stand/right, at: [[16, 6]]}
 ```
-
-Only the kind given in `head` has `head_types`.
 
 ### Clothes
 
-```ron
-(
-  id: "coat", rig: "@charasprite/base/humanoid", kind: "clothes",
-  wear: (tier: "outer", regions: ["torso", "arms", "legs"]),
-  colors: {"main": (group: "fabric", base: "@charasprite/base/fabric-blue")},
-  views: {
-    "@charasprite/base/humanoid-quarter": ByBody([
-      (
-        types: ["@charasprite/base/slim", "@bob/bodies/slim"], // body types that use this art
-        parts: [
-          (layer: "clothes_back", images: { /* all poses */ }),
-          (layer: "clothes_front",
-           elevation: 4, // optional; casts a shadow on the clothes inside
-           images: {
-             "stand": {
-               Down: Image(path: "images/coat.png", at: (20, 28), normal: "images/coat_n.png"), // normal is optional
-               /* Up, Right */
-             },
-             /* other poses */
-           }),
-        ],
-      ),
-    ]),
-  },
-  // Optional. license overrides the package's, and credits are added to the package's
-  credits: [(name: "Carol", url: "https://example.org", note: "Original art")],
-)
+```yaml
+id: coat
+rig: "@charasprite/base/humanoid"
+kind: clothes
+wear: {tier: outer, regions: [torso, arms, legs]}
+areas:
+  1: {name: outline, color: "#1C2748"}
+  2: {name: cloth,   color: "#4A6BA8"}
+  3: {name: button,  color: "#E2D2B4"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/slim", "@bob/bodies/slim"]  # body shapes that use this art
+      parts:
+        - {layer: clothes_back, art: {}}  # all poses
+        - layer: clothes_front
+          elevation: 4  # optional; used only by Computed shadows
+          art:
+            stand:
+              Down:  {name: stand/down, at: [[20, 24]]}
+              Up:    Hidden  # drawn in clothes_back
+              Right: {name: stand/right, at: [[21, 24]]}
+            # other poses
+# Optional. license overrides the package's, and credits are added to the package's
+credits: [{name: Carol, url: "https://example.org", note: Original art}]
 ```
 
-Clothes do not have to support every body type.
+Clothes do not have to support every body shape.
 
 ### Hair
 
-```ron
-(
-  id: "ponytail", rig: "@charasprite/base/humanoid", kind: "hair",
-  colors: {"main": (group: "hair", base: "@charasprite/base/hair-brown")},
-  views: {
-    "@charasprite/base/humanoid-quarter": ByHead([
-      (
-        types: ["@charasprite/base/round"],
-        parts: [ /* normal art */ ],
-        states: { // optional; replaces parts entirely
-          "pressed": (parts: [
-            (layer: "hair_front", images: { /* front hair pressed down */ }),
-            (layer: "hair_outer", images: { /* hair coming out of the hat */ }),
-          ]),
-        },
-      ),
-    ]),
-  },
-)
+```yaml
+id: ponytail
+rig: "@charasprite/base/humanoid"
+kind: hair
+areas:
+  1: {name: outline, color: "#2E1A16"}
+  2: {name: hair, color: "#7E4C2C"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/round"]
+      parts: []  # normal art
+      states:  # optional; replaces parts entirely
+        pressed:
+          parts:
+            - {layer: hair_front, art: {}}  # front hair pressed down
+            - {layer: hair_outer, art: {}}  # hair coming out of the hat
 ```
 
-Faces are also written with `ByHead`. A `by_head` component does not have to support every head type.
+Faces are written in the same way. They do not have to support every head shape.
 
 ### Animal ears and horns
 
-```ron
-(
-  id: "cat-ears", rig: "@charasprite/base/humanoid", kind: "head_feature",
-  colors: {"fur": (group: "hair", base: "@charasprite/base/hair-brown")},
-  views: {
-    "@charasprite/base/humanoid-quarter": ByHead([
-      (
-        types: ["@charasprite/base/round"],
-        parts: [
-          (layer: "feature_front", images: { /* ears seen from the front */ }),
-          (layer: "feature_back",  images: { /* ears seen from behind */ }),
-        ],
-        states: { // optional
-          "pressed": (parts: [ /* ears folded down under a hat */ ]),
-        },
-      ),
-    ]),
-  },
-)
+```yaml
+id: cat-ears
+rig: "@charasprite/base/humanoid"
+kind: head_feature
+areas:
+  1: {name: outline, color: "#2E1A16"}
+  2: {name: fur, color: "#7E4C2C"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/round"]
+      parts:
+        - {layer: feature_front, art: {}}  # ears seen from the front
+        - {layer: feature_back,  art: {}}  # ears seen from behind
+      states:  # optional
+        pressed: {parts: []}  # ears folded down under a hat
 ```
 
-The fur color is not linked to the hair automatically. To match them, set the same palette on both.
+The fur color is not linked to the hair automatically. To match them, set the same colors on both.
 If a direction does not need art in both layers, set one of them to `Hidden`.
 
 ### Tails and wings
 
-```ron
-(
-  id: "cat-tail", rig: "@charasprite/base/humanoid", kind: "tail",
-  colors: {"fur": (group: "hair", base: "@charasprite/base/hair-brown")},
-  views: {
-    "@charasprite/base/humanoid-quarter": Common((
-      parts: [
-        (layer: "tail_back", images: {
-          "stand": { /* all directions */ },
-          "walk":  { /* optional; swaying tail */ },
-        }),
-      ],
-      states: { // optional
-        "tucked": (parts: [ /* only the tip coming out from the hem of the clothes */ ]),
-      },
-    )),
-  },
-)
+```yaml
+id: cat-tail
+rig: "@charasprite/base/humanoid"
+kind: tail
+areas:
+  1: {name: outline, color: "#2E1A16"}
+  2: {name: fur, color: "#7E4C2C"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: tail_back
+        art:
+          stand: {}  # all directions
+          walk:  {}  # optional; swaying tail
+    states:  # optional
+      tucked: {parts: []}  # only the tip coming out from the hem of the clothes
 ```
 
-Wings are written in the same form with `kind: "wings"`.
+Wings are written in the same form with `kind: wings`.
 Clothes that hide a tail or wings specify it with `covers`, as hats do. A long coat is written as follows.
 
-```ron
-covers: [
-  (target: "tail", state: "tucked", mask: Fallback(Full)),
-  (target: "wings", mask: Always(Full)),
-]
+```yaml
+covers:
+  - {target: tail, state: tucked, mask: {Fallback: Full}}
+  - {target: wings, mask: {Always: Full}}
 ```
 
 ### Weapons, shields and bags
 
-```ron
-(
-  id: "greatsword", rig: "@charasprite/base/humanoid", kind: "held_right",
-  wear: (tier: "outer", regions: ["grip_right", "grip_left"]), // held with both hands
-  colors: {
-    "blade": (group: "metal", base: "@charasprite/base/metal-steel"),
-    "grip":  (group: "wood", base: "@charasprite/base/wood-oak"),
-  },
-  views: {
-    "@charasprite/base/humanoid-quarter": Common((
-      parts: [
-        (layer: "held_front", images: {
-          "stand": {
-            Down: Image(path: "images/greatsword.png", at: (18, -12)), // extends above the canvas
-            /* Up, Right */
-          },
-        }),
-      ],
-    )),
-  },
-)
+```yaml
+id: greatsword
+rig: "@charasprite/base/humanoid"
+kind: held_right
+wear: {tier: outer, regions: [grip_right, grip_left]}  # held with both hands
+areas:
+  1: {name: outline, color: "#38404C"}
+  2: {name: blade,   color: "#A4B0BE"}
+  3: {name: grip,    color: "#8A6036"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: held_front
+        art:
+          stand:
+            Down: {name: stand/down, at: [[10, -10]]}
+            # Up, Right
 ```
 
-A shield uses `kind: "held_left"` and `regions: ["grip_left"]`. A bag uses `kind: "carried"` and does not write `wear`.
+A shield uses `kind: held_left` and `regions: [grip_left]`. A bag uses `kind: carried` and does not write `wear`.
 
 ### Hats
 
-```ron
-(
-  id: "cap", rig: "@charasprite/base/humanoid", kind: "headwear",
-  wear: (tier: "outer", regions: ["head"]),
-  views: {
-    "@charasprite/base/humanoid-quarter": ByHead([
-      (
-        types: ["@charasprite/base/round"],
-        parts: [ /* art for hat_front and hat_back */ ],
-        covers: [
-          (target: "hair", state: "pressed",
-           mask: Fallback(Images({ /* erases the opaque parts */ }))),
-          (target: "head_feature", state: "pressed",
-           mask: Fallback(Images({ /* erases the parts that fit inside the hat */ }))),
-        ],
-      ),
-    ]),
-  },
-)
+```yaml
+id: cap
+rig: "@charasprite/base/humanoid"
+kind: headwear
+wear: {tier: outer, regions: [head]}
+areas: {1: {name: cloth, color: "#B34F5C"}}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/round"]
+      parts: []  # art for hat_front and hat_back
+      covers:
+        - target: hair
+          state: pressed
+          mask:
+            Fallback:
+              Grid:
+                stand:
+                  Down:  {name: stand/down/mask, at: [[12, 4]]}  # erases the parts written with "#"
+                  Up:    {name: stand/up/mask, at: [[12, 4]]}
+                  Right: {name: stand/right/mask, at: [[12, 4]]}
+        - target: head_feature
+          state: pressed
+          mask: {Fallback: {Grid: {}}}  # erases the parts that fit inside the hat
 ```
 
 If `head_feature` is not written in `covers`, only the parts of animal ears and horns that stick out of the hat are visible.
-A hood that hides everything specifies `mask: Always(Full)`.
+A hood that hides everything specifies `mask: {Always: Full}`.
 
 ### Extra art
 
 Adds art for another view without changing the component. It can also be added to other people's components.
 
-```ron
-(
-  id: "coat-side",
-  component: "@alice/winter-clothes/coat",
-  view: "@charasprite/base/humanoid-side",
-  art: ByBody([
-    (
-      types: ["@charasprite/base/slim"],
-      parts: [ /* side view art */ ],
-    ),
-  ]),
-  // Optional. license and credits work as in components
-)
+```yaml
+id: coat-side
+component: "@alice/winter-clothes/coat"
+view: "@charasprite/base/humanoid-side"
+art:
+  - shapes: ["@charasprite/base/slim"]
+    parts: []  # side view art
+# Optional. license and credits work as in components
 ```
 
-- The kind, tier, regions and colors are those of the original component and cannot be changed.
-- The art is drawn in the `base` colors of the original component.
-- The package's `requires` lists the packages of the component and the view.
+- The kind, tier, regions and areas are those of the original component and cannot be changed.
+- The drawings are in the folder next to the extra art, such as `arts/coat-side/`, and use the indices of the original component's `areas`. No areas can be added.
+- The package's `dependencies` lists the packages of the component and the view.
 - It can also provide alternative art for a view that the original component already has.
 
 ### Writing art
 
 | Form | Kinds that use it |
 |---|---|
-| `Common(...)` | Kinds with neither `by_body` nor `by_head` |
-| `ByBody([(types: [body type], ...)])` | `by_body: true` |
-| `ByHead([(types: [head type], ...)])` | `by_head: true` |
+| A map: `{parts: [...], ...}` | Kinds without `fits` |
+| A list of maps with `shapes`: `[{shapes: [...], parts: [...], ...}]` | Kinds with `fits`, even if there is only one item. The shapes are for the kind given there |
 
-`by_body` and `by_head` cannot be specified together.
-Types that can share the same art are grouped in `types`. Within one art definition, the same type cannot be written for more than one piece of art.
+Shapes that can share the same art are grouped in `shapes`. Within one art definition, the same shape cannot be written for more than one piece of art.
 
-### Images
+### Drawings
 
-| Form | Meaning |
+Drawings are not written in components. They are plain text files in the folder with the same name next to the YAML file, and the art says which one to use and where to place it.
+
+```yaml
+# in components/coat.chara-component.yaml: art for the directions of one pose
+Down: {name: stand/down, at: [[20, 24]]}
+Up: Hidden
+```
+
+| Form in the art | Meaning |
 |---|---|
-| `Image(path, at, normal)` | A single image. In poses with multiple frames, every frame uses the same image |
-| `Sheet(path, row, frame, at, normal)` | Row `row` of a sheet with frames of equal size arranged horizontally. `frame` is the size of a frame, and defaults to the canvas size |
+| `{name, order, at}` | Shows the drawings of one folder |
 | `Hidden` | Draws nothing. In a mask, it means "erase nothing" |
 
-- `normal` (a normal map) is optional. When omitted, the surface is treated as flat. Red is right, green is up and blue is toward the viewer.
-- Images can be any size. `at` is the canvas position of the top-left corner of the image (of the frame, for sheets), and defaults to `(0, 0)`. Negative values and positions that extend beyond the canvas are allowed.
-- `at` is the position before offsets are added. It is shared by all frames, so movement per frame is expressed in the art or in the parent's `offsets`.
-- `Mirror` directions are flipped horizontally around the center line of the canvas. The left edge of an image of width `w` becomes `canvas width - at.x - w`.
-- Mask images are written in the same way and are moved by the same offset as their owner. Nothing outside the image is erased.
-- Draw art as it looks without lighting. Do not paint shadows into it.
+| Field | Meaning |
+|---|---|
+| `name` | The folder of the drawings, from the folder next to the file. In `components/coat.chara-component.yaml`, `stand/down` is `components/coat/stand/down/`. Drawings of other files cannot be used |
+| `order` | The number of the drawing for each frame of the pose. When omitted, the drawings are used in order from 0, and a drawing that is alone in its folder is used for all frames |
+| `at` | The canvas position of the top-left corner of the drawing, for each frame of the pose. `[[0, 0]]` when omitted |
+
+- `order` and `at` have as many items as the pose has frames in the view. If there is only one, it is used for all of them.
+- The same number can be written many times in `order`, and `at` follows the frames, not the numbers. The same drawing can therefore be shown at different positions, and other directions or poses can use the same folder.
+- Without `order`, the number of drawings in the folder must be 1 or the frame count of the pose.
+
+`components/coat/stand/down/` contains the following files. `0` is the number of the drawing.
+
+| File | Contents |
+|---|---|
+| `0.pixels.txt` | The index of the area of each pixel |
+| `0.shade.txt` | Optional. Depth of the shadow on the component itself. It has the same size as the pixels, and can be written only where there is a pixel |
+| `0.cast.txt` | Optional. Depth of the shadow that falls on what is behind the component. It can be larger than the pixels |
+
+```
+pixels        shade         cast
+.111111.      ........      ........
+12223221      .....11.      ........
+12223221      ....112.      ........
+.111111.      ........      1......1
+                            .111111.
+```
+
+- Shadows are not mentioned in the art. They are used if the files exist. A shadow without pixels of the same number is an error.
+- Shadows are needed only for `Drawn` shadows (chapter 7), so they are not read otherwise. A package can leave them out.
+- The numbers start at 0 and have no gaps. They are written without leading zeros, as in `10.pixels.txt`.
+- `at` applies to all three files. If a cast shadow extends to the left of or above the pixels, add empty columns or rows to the pixels and the shade so that the corners match.
+- A folder without a YAML file of the same name next to it is an error.
+- Folders use the same characters as names in IDs. The recommended folder is `<pose>/<direction>`, as in `walk/down`. Where a pose and direction has more drawings, such as for a state or a mask, put them in a folder inside it, as in `stand/down/pressed` and `stand/down/mask`. This is only a recommendation: `name` is always written, and can point to any folder of the file.
+- Drawings have no ID and can be renamed or changed freely, so they are not part of the compatibility of a package.
+
+Each file is a **grid**: one character per pixel and one line per row, with nothing else in the file.
+Write only the part that is drawn, without empty rows and columns around it.
+
+- `.` is empty: transparent, or no shadow.
+- Every row has the same number of characters. Spaces, empty lines and comments cannot be used.
+- Depths are `1` to `9`. `1` is a shadow, and a shadow inside a shadow is `2`, which is darker. `0` cannot be used.
+- Draw the pixels as they look without shadows, and write shadows in the other files.
+- `at` can be negative, and grids can extend beyond the canvas.
+- `at` is the position before offsets are added. To move a child in each frame, use the parent's `offsets`.
+- A cast shadow falls only on other components. Where parts of the same component overlap, use shade.
+- `Mirror` directions are flipped horizontally around the center line of the canvas, with their shadows. The left edge of a grid of width `w` becomes `canvas width - at.x - w`.
 - Each pose that is written needs every direction except `Mirror` ones. `Mirror` directions can optionally be overridden.
+- `offsets` are lists of positions, one for each frame of the pose. As with `at`, a single one is used for all of them.
 - If a slot is omitted from `offsets`, it has no offset. A slot that is written needs the same poses and directions as the art.
+
+A mask (`Grid` in `covers`) and a template of a shape use drawings in the same way. A template of `shapes/slim.chara-shape.yaml` is in `shapes/slim/`. Those drawings have only pixels, written with `#` instead of indices.
+A mask is moved by the same offset as its owner. Nothing outside the grid is erased.
 
 ### Masks and states
 
 | `mask` | Behavior |
 |---|---|
-| `Fallback(...)` | Erases only when the target has no art for `state` |
-| `Always(...)` | Always erases |
+| `Fallback: ...` | Erases only when the target has no art for `state` |
+| `Always: ...` | Always erases |
 
-- The shape is `Images` (erases the opaque parts) or `Full` (erases everything).
+- The mask is `Grid` (erases the parts written with `#`) or `Full` (erases everything). The `cast` of the target is erased in the same places.
 - `state` can be omitted. When it is omitted, use `Always`.
 - The targets are components of the `target` kind and their children. A component never erases itself or its own children.
 - Between worn items, only items further inside are targets. An item is further inside if its tier is lower, or if it was put on earlier in the same tier of the same slot.
 
-## 7. Characters
+## 7. Characters and looks
 
-```ron
-(
-  format: 1,
-  rig: "@charasprite/base/humanoid",
-  packages: { // recorded automatically when saving
-    "@charasprite/base": "1.0.0",
-    "@bob/bodies": "2.1.0",
-    "@alice/winter-clothes": "1.2.0",
-    "@bob/side-arts": "1.0.0",
-  },
-  colors: {"skin": "@charasprite/base/skin-tan"}, // colors with scope: Character
-  root: (component: "@bob/bodies/body-a", slots: {
-    "head": [(component: "@bob/bodies/head-a", slots: {
-      "face":     [(component: "@bob/bodies/face-a")],
-      "hair":     [(component: "@bob/bodies/ponytail")],
-      "features": [(component: "@bob/bodies/cat-ears")],
-      "headwear": [(component: "@alice/winter-clothes/cap")],
-    })],
-    "outfit": [
-      (component: "@alice/winter-clothes/shirt"),
-      (component: "@alice/winter-clothes/pants"),
-      (
-        component: "@alice/winter-clothes/coat",
-        colors: {"main": "@alice/winter-clothes/fabric-red"},
-        arts: {"@charasprite/base/humanoid-side": "@bob/side-arts/coat-side"}, // extra art to use
-      ),
-    ],
-    "tail": [(component: "@bob/bodies/cat-tail")],
-    "right_hand": [(component: "@bob/bodies/greatsword")],
-    "back": [(component: "@alice/winter-clothes/backpack")],
-  }),
-)
+A character says what it can wear, and a look says what it wears. A character is written mainly by hand and seldom changes. Looks are written mainly by tools and games, and one character can have any number of them. Data saved by a game can have the same form as a look.
+
+```yaml
+# charasprite.yaml
+format: 1
+dependencies:  # packages that the characters can use, and the lowest versions needed
+  "@charasprite/base": "1.0.0"  # listed because `arts` in a look refers to its view
+  "@bob/bodies": "2.1.0"
+  "@alice/winter-clothes": "1.2.0"
+  "@bob/side-arts": "1.0.0"
 ```
 
-- If a `scope: Component` color is omitted, the `base` color is kept.
-- A `scope: Character` color is required if at least one component uses that group.
+```yaml
+# hero.chara.yaml
+format: 1
+components:
+  - "@bob/bodies"                  # every component in the package
+  - "@alice/winter-clothes/cap"    # only this one
+  - "@alice/winter-clothes/shirt"
+  - "@alice/winter-clothes/pants"
+  - "@alice/winter-clothes/coat"
+  - "@alice/winter-clothes/backpack"
+colors: {skin: "#BD7C54", skin_outline: "#5A3022"}  # shared colors of the rig, the same in every look
+default: hero-winter  # the look to show first
+```
+
+```yaml
+# hero-winter.chara-look.yaml
+format: 1
+character: hero
+root:
+  component: "@bob/bodies/body-a"
+  slots:
+    head:
+      - component: "@bob/bodies/head-a"
+        slots:
+          face:     [{component: "@bob/bodies/face-a"}]
+          hair:     [{component: "@bob/bodies/ponytail"}]
+          features: [{component: "@bob/bodies/cat-ears"}]
+          headwear: [{component: "@alice/winter-clothes/cap"}]
+    outfit:
+      - {component: "@alice/winter-clothes/shirt"}
+      - {component: "@alice/winter-clothes/pants"}
+      - component: "@alice/winter-clothes/coat"
+        colors: {outline: "#4A1B22", cloth: "#B34F5C"}  # name of the area → color
+        arts: {"@charasprite/base/humanoid-side": "@bob/side-arts/coat-side"}  # extra art to use
+    tail: [{component: "@bob/bodies/cat-tail"}]
+    right_hand: [{component: "@bob/bodies/greatsword"}]
+    back: [{component: "@alice/winter-clothes/backpack"}]
+```
+
+### Project
+
+- `dependencies` lists every package that the characters and looks reference directly, in the same form as in `chara-package.yaml`. An ID of a package that is not listed is an error, because its series cannot be determined. The package of the rig is not listed unless its data is referenced, such as a view in `arts`. Its series follows from the `dependencies` of the package that contains the root component.
+- A package that no look uses can be listed too, so that editing tools can offer its components.
+
+### Character
+
+- `components` lists what its looks can use. `@namespace/package` stands for every component in the package, including those added in later versions, and `@namespace/package/name` for one component. It is not empty.
+- Every component of a look must be in it, including the root. If it has only one body, for example, every look has that body.
+- It does not say where a component is attached, because the rig decides that. It does not limit extra art, which only adds a way to draw a component.
+- `colors` fixes shared colors of the rig. A look cannot change them.
+- `default` is the name of one of its looks. A character cannot be drawn without a look.
+
+### Look
+
+- `character` is the name of the character, which is its file name without `.chara.yaml`.
+- The rig of a look is the `rig` of the component at `root`, so it is not written. Every other component must belong to the same rig.
+- `colors` of a component changes the colors of its areas. An area that is not written keeps its `color`. An area with `shared` cannot be written.
+- `colors` of the look, next to `root`, changes the shared colors of the rig that the character does not fix. One that is written in neither keeps the color in the rig.
 
 ### Choosing the art
 
@@ -977,32 +1071,61 @@ An editing tool may write the entry automatically if only one extra art is avail
 
 ### Display settings
 
-The view, pose, direction, elapsed time and light are not saved. They are passed when displaying the character.
+The view, pose, direction, elapsed time and shadow are not saved in the look. They are passed when displaying the character.
 
-```ron
-(
-  view: "@charasprite/base/humanoid-quarter",
-  pose: "walk", direction: Left, time_ms: 240,
-  light: (direction: (-1, -1, 2), shadow_steps: 1),
-)
+```yaml
+view: "@charasprite/base/humanoid-quarter-48-48"
+pose: walk
+direction: Left
+time_ms: 240
+shadow: Drawn  # when omitted
+# shadow: {Computed: {light: [-1, -1, 2], depth: 1}}
+# shadow: Off
 ```
 
-The `direction` of `light` points to where the light comes from: right, down and toward the viewer are positive, so the example is lit from the upper left. The third number must be at least 1. When `light` is omitted, there is no shading and there are no cast shadows.
+If the project has the package of `view` in `dependencies`, the view is taken from that series. Otherwise it is taken from the latest series that depends on the rig of the look, or that contains it.
+
+`shadow` chooses one way of drawing shadows for the whole character. The two ways are never mixed, and the data for the other way is ignored.
+
+| `shadow` | Shadows on the character | Ground shadow |
+|---|---|---|
+| `Drawn` | `shade` and `cast`, as drawn in the art. A component without them adds no shadow | Drawn |
+| `Computed` | Shadows between components, calculated from `elevation` and `light`. There is no shading within a component | Drawn |
+| `Off` | None | None |
+
+`light` points to where the light comes from: right, down and toward the viewer are positive, so the example is lit from the upper left. The third number must be at least 1. `depth` is the depth of every calculated shadow.
 
 ## 8. Rendering steps
 
-1. For each component, choose the art for the selected view. Within it, go through the body's `body_types` from the first and choose the matching art for each piece of clothing. For `by_head` components, choose in the same way from the head's `head_types`.
+1. For each component, choose the art for the selected view. For a component with `fits`, find the nearest component of that kind above it, go through its `shapes` from the first, and choose the first matching art.
 2. If the requested pose is not supported, replace it with its `fallback` pose (chapter 3). From here on, use the replacement pose and its frames.
 3. Determine the states of hair, animal ears, tails and so on from the `covers` of hats and clothes. If there are several, use the outermost. Compare tiers, and within the same tier, treat the one later in tree order as further outside.
-4. Choose images from the state, pose, direction and frame. If the pose is missing, use `default_pose` (within state art, the `default_pose` of that state). For `Mirror` directions, flip the images, offsets and the horizontal component of normals frame by frame.
-5. Replace colors that exactly match the component's `base` colors with the colors of the same number in the selected palette. Keep the opacity, and leave colors that do not match.
+4. Choose pictures from the state, pose, direction and frame. If the pose is missing, use `default_pose` (within state art, the `default_pose` of that state). For `Mirror` directions, flip the pictures, masks and offsets frame by frame.
+5. Replace each index with the color of its area: the shared color, the color chosen by the look, or the `color` of the area.
 6. Erase with masks.
-7. Add offsets from parent to child, then stack in layer order and, within a layer, in tree order (parent, its children, next sibling). Slots are visited in name order. `Reversed` layers use the reverse order. Multiple images that one component has in the same layer are always drawn in the order written.
-8. Add shading and cast shadows by shifting palette steps according to normals and elevation. For cast shadows, shift the outline of the higher component away from the light according to the difference in height, and darken the lower components it overlaps by `shadow_steps` steps. For shading, compare how directly the normal and a flat surface face the light (the cosine of the angle), and shift by twice the difference, rounded.
-9. Output the ground shadow as a separate image. It is an ellipse centered on `ground`, as wide as the body, and does not depend on the light. If the view has no `ground`, there is no ground shadow.
+7. Add offsets from parent to child, then stack in layer order and, within a layer, in tree order (parent, its children, next sibling). Slots are visited in name order. `Reversed` layers use the reverse order. Multiple pictures that one component has in the same layer are always drawn in the order written.
+8. Determine the depth of the shadow on each visible pixel, as described below, and calculate its color.
+9. Output the ground shadow as a separate image. It is an ellipse centered on `ground`, as wide as the body, and does not depend on the light. If the view has no `ground`, or `shadow` is `Off`, there is no ground shadow.
 
-If the results up to step 7 (color numbers, normals and elevation) are passed on, steps 8 and 9 can also be done in a shader in the game.
-When saving as an image, specify the light and bake it in.
+If the results up to step 8 (colors and depths) are passed on, the shadow colors can also be calculated in a shader in the game.
+
+### Depth of shadows
+
+- `Drawn`: the depth is the `shade` of the visible pixel, plus the `cast` of every picture of another component that is drawn in front of it. For example, a `cast` of 1 over a `shade` of 1 gives 2.
+- `Computed`: a pixel is in shadow if another component with a larger `elevation` lies toward the light. For a difference in elevation `h`, look at the position moved by `light.x / light.z * h` and `light.y / light.z * h`, each rounded to the nearest pixel. The depth in shadow is always `depth`, even where several shadows overlap.
+- In `Mirror` directions, `Drawn` shadows are flipped with the art. The `light` of `Computed` is not, so the shadows fall the same way in every direction.
+
+### Color of shadows
+
+The color is calculated from the color of the area and the depth. For each step of depth, multiply the channels as follows and round to the nearest integer.
+
+| Channel | Factor |
+|---|---|
+| Red | 180 / 256 |
+| Green | 170 / 256 |
+| Blue | 190 / 256 |
+
+Each step is darker and slightly closer to blue. For example, `#B34F5C` becomes `#7E3444` at depth 1 and `#592332` at depth 2. The factors are provisional and may change before publishing.
 
 ### Output area
 
@@ -1020,15 +1143,15 @@ When saving as an image, specify the light and bake it in.
 | `wear` | Takes off conflicting clothes, puts the item on, and returns the clothes taken off |
 | `detach` | Removes a component with its children. Cannot remove from a required slot |
 | `insert` / `reorder` | Specifies a position, as long as the tier order is kept |
-| `replace` | Swaps in a component of the same kind. Keeps the children, and the colors whose name and group both match |
-| `set_color` / `reset_color` | Changes or resets the color of a component |
-| `set_shared_color` | Changes a color shared by the whole character, such as skin |
+| `replace` | Swaps in a component of the same kind. Keeps the children, and the colors of areas with the same name |
+| `set_color` / `reset_color` | Changes or resets the color of an area of a component |
+| `set_shared_color` / `reset_shared_color` | Changes or resets a color shared by the whole character, such as skin. Fails if the character fixes it |
 | `set_art` / `reset_art` | Selects or resets the extra art used for each view |
-| `check_view` | Returns the components that cannot be drawn in the view, with the reasons. Also returns the poses that will be drawn in a replacement pose, and the components that cause it, and the components left out by `omits` |
+| `check_view` | Returns the components that cannot be drawn in the view, with the reasons. Also returns the poses that will be drawn in a replacement pose, and the components that cause it, the components left out by `omits`, and the components without `Drawn` shadows. The contents of shadows are checked separately |
 
 - When an operation fails, nothing changes.
-- Operations check only the rules of the rig. They do not fail because art is missing or types do not match.
-- There are three reasons a component cannot be drawn: "no art for the view", "body type does not match" and "head type does not match". If there is even one, that view is not drawn. Being drawn in a replacement pose is not one of these reasons.
+- Operations change the look, never the character. They check only the rules of the rig and what the character can use. They do not fail because art is missing or shapes do not match.
+- There are two reasons a component cannot be drawn: "no art for the view" and "shape does not match". The latter also gives the kind in `fits`, such as "body shape does not match". If there is even one, that view is not drawn. Being drawn in a replacement pose is not one of these reasons.
 - `replace` does not keep the `arts` entries.
 
 ## 10. Validation
@@ -1037,19 +1160,19 @@ When saving as an image, specify the light and bake it in.
 |---|---|
 | Package | The ID, `format`, `license` and `credits` are valid |
 | | Dependencies are present, their versions are sufficient, and they are not circular |
-| | It references only data in itself and in the packages listed directly in `requires` |
-| | The `id` in `package.ron` matches the folder path under `packages/` |
-| | Except in `package.ron`, `id` contains only a name and matches the file name |
+| | It references only data in itself and in the packages listed directly in `dependencies` |
+| | The `id` and the series of `version` in `chara-package.yaml` match the folder path under `packages/` |
+| | Except in `chara-package.yaml`, `id` contains only a name and matches the file name, and the file name ends as its folder requires, such as `.chara-component.yaml` in `components/` |
 | File | Paths do not leave the package (`..`, absolute paths, links) |
-| | Image sizes, the number of files and the tree depth are within limits |
-| Update | Compared with the published version, changes to rigs and views are compatible. Checked by a tool before publishing, not when loading |
+| | File sizes, the number of files and the tree depth are within limits |
+| Update | Compared with the published version of the same series, no IDs are removed, changes to rigs, views and areas are compatible, the `rig` and `kind` of shapes stay the same, and packages in `dependencies` stay in the same series. Checked by a tool before publishing, not when loading |
 | Rig | Everything referred to by name exists |
+| | The names of poses, shared colors, tiers, regions, kinds, slots and states use only lowercase ASCII letters, digits, `-` and `_` |
 | | Required slots are not circular |
 | | `default_pose` has no `fallback`, and `fallback` is not circular |
-| | No kind specifies both `by_body` and `by_head` |
-| | Without `head`, there are no `by_head` kinds |
-| | With `head`, `by_head` kinds can be placed only under the kind given in `head` |
+| | Kinds with `fits` can be placed only under the kind given there |
 | View | The rig exists, `poses` has every pose without `fallback`, and it has no pose that is not in the rig |
+| | The names of layers and `crops` use only lowercase ASCII letters, digits, `-` and `_` |
 | | With `default_pose_only`, `poses` has only `default_pose` |
 | | The kinds in `omits` exist in the rig, are not duplicated, and are neither the `root` nor the `head` kind |
 | | The size and position of each area in `crops` are within limits, and `Neck` is used only with `neck` |
@@ -1059,60 +1182,71 @@ When saving as an image, specify the light and bake it in.
 | | All `Layers` have the same set of names, and `elevation` never decreases from back to front |
 | | `frames` is at least 1, and if it is 2 or more, `frame_ms` is also at least 1 |
 | | `default_pose` has one frame, and `anchors`, `ground` and `neck` (if present) are inside the canvas. Without `ground`, no pose overrides it |
-| Head type | The rig has `head` |
-| Palette | The number of colors matches the `size` of the group. Warn if they are not in order from dark to light |
+| Shape | The rig exists and has the `kind` |
 | Component | It has the fields that match the settings of its kind |
-| | The `root` kind has at least one entry in `body_types` and the `head` kind at least one in `head_types`, all belonging to the same rig |
+| | If a kind refers to its kind in `fits`, it has at least one entry in `shapes`. All entries belong to the same rig and are for its kind |
 | | The tier and regions are within the `tiers` and `wearable` of the kind |
-| | The groups of `base` match, and no color is duplicated among the `base` palettes of a component |
+| | The names of `areas` use only lowercase ASCII letters, digits, `-` and `_` |
+| | The indices and names of `areas` are not duplicated, and each area has either `color` or `shared` |
+| | `shared` exists in the `shared_colors` of the rig |
+| | Warn if an area is not used in the art |
 | Art (`views`, extra art) | The view and the component belong to the same rig |
 | | The view does not have the kind in `omits` |
-| | The layers exist in the view, and the form matches the `by_body` and `by_head` of the kind |
-| | `types` is not empty, and no type is duplicated within one art definition |
+| | The layers exist in the view, and the art is a list with `shapes` if the kind has `fits`, and a map without `shapes` otherwise |
+| | `shapes` is not empty, its shapes are for the kind in `fits`, and no shape is duplicated within one art definition |
 | | Required poses, directions and frame counts are complete, and there is no pose that is not in the view |
 | | In `by_pose` components, each pose with `fallback` that is written is present in all `parts` and in all slots of `offsets` |
 | | The `target` and `state` in `covers` exist in the rig |
-| Character | The kinds and counts in slots, and the colors, are valid |
+| Project | The dependencies are present and their versions are sufficient |
+| Character | `components` is not empty, and its packages and components exist |
+| | `default` is a look of this character |
+| | The colors are valid |
+| Look | The character exists, every component is in its `components`, and no color that it fixes is changed |
+| | Every component belongs to the rig of the root component, and the root is of the `root` kind |
+| | The kinds and counts in slots, and the colors, are valid |
 | | No "tier × region" is duplicated under the same parent, and each slot is in tier order |
 | | The extra art in `arts` is for that component and that view |
-| Rendering | Every component has art for the selected view, and the body and head types match |
-| Image | The size of `normal` matches the original image |
-| | The sheet holds enough frames for `row` and the frame count |
+| Rendering | Every component has art for the selected view, and the shapes match |
+| Grid | Every folder of drawings has its YAML file, the folders and file names are valid, the numbers have no gaps, every drawing that the art uses exists, and shadows have pixels of the same number. Warn if a drawing is not used |
+| | Every row has the same number of characters, and the size is within limits |
+| | Every index in the pixels is in `areas`. Masks and templates use only `#`, and have no shadows |
+| | The number of items in `order`, `at` and each list in `offsets` is 1 or the frame count of the pose. Without `order`, so is the number of drawings |
 | | `at` and the output area are within limits |
-| | If there are `templates`, the outlines of bodies and heads match them |
-| | Warn if a mask has translucent pixels. Warn if a `base` color is not used |
+| | If there are `templates`, the outlines of the components that satisfy the shape match them |
+| Shadow | It contains only depths. The shade has the same size as the pixels, and is empty where there is no pixel. Checked by a tool before publishing and when the shadow is first read, not when loading |
 
 ## 11. Credits output
 
-A list of authors, licenses and sources is made from the components, extra art, body types, head types and palettes used in a character.
+A list of authors, licenses and sources is made from the components, extra art and shapes used in a look.
 When exporting images, only the art used in that view is included.
 When exporting PNG files, `credits.txt` is written to the same place.
 
 ## 12. What to settle before publishing
 
-Compatible additions are possible after publishing, but removals, renames and changes of meaning are not (chapter 3). Settle the following first.
+Compatible additions are possible after publishing. Removals, renames and changes of meaning need a new major version, which separates components made for the old and new versions (chapter 2). Settle the following first.
 
 | Data | What to settle |
 |---|---|
-| Rig | `root`, `head`, `One` slots, poses without `fallback`, the order of tiers, the `by_*` settings, and the number of colors in color groups |
+| Rig | `root`, `head`, `One` slots, poses without `fallback`, the order of tiers, and the `by_pose` and `fits` settings |
+| Component | The index and name of each area |
 | View | Directions other than `Mirror`, the order of existing layers, `canvas`, `ground`, `neck`, the positions of `anchors`, frame counts, `omits`, and `default_pose_only` |
 
-Kinds, slots, tiers, regions, states, color groups and poses with `fallback` can be added later, so add them when they are needed.
+Kinds, slots, tiers, regions, states, shared colors and poses with `fallback` can be added later, so add them when they are needed.
 A rig affects every view, so decide it with particular care.
-Views, body types, head types, palettes, components and extra art can be added later by anyone.
+Views, shapes, components and extra art can be added later by anyone.
 
 ## 13. Out of scope
 
-- Shadows cast within a single piece of art, and hair deformed by hats
+- Hair deformed by hats
+- Heights for each pixel, and shading calculated from them. These could be added later as another grid
+- Formats for importing and exporting art, such as PNG files
 - Events such as hit detection and footsteps
 - Determining whether a combination of licenses is lawful, and verifying the identity behind namespaces
 
-Colors not managed by a palette receive neither shading nor shadows.
-
 ## 14. Implementation order
 
-1. IDs, rigs, views, slots, directions, layers, image placement, layered clothing, regions
-2. Poses and fallback, offsets, body types, head types, palettes
+1. IDs, rigs, views, slots, directions, layers, areas and grids, layered clothing, regions
+2. Poses and fallback, offsets, shapes
 3. Masks, states, frames
 4. Package loading, version and compatibility checks, extra art, credits output
-5. Elevation, ground shadow, normals
+5. `Drawn` and `Computed` shadows, ground shadow

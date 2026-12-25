@@ -1,0 +1,16 @@
+id: head-a
+rig: "@charasprite/base/humanoid"
+kind: head
+shapes: ["@charasprite/base/round"]
+areas:
+  1: {name: outline, shared: skin_outline}
+  2: {name: skin,    shared: skin}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: head
+        art:
+          stand:
+            Down: {name: stand/down, at: [[16, 7]]}
+            Up: {name: stand/down, at: [[16, 7]]}
+            Right: {name: stand/down, at: [[16, 7]]}

@@ -1,6 +1,6 @@
 use std::{fmt, str::FromStr};
 
-/// 木の中の位置。`head[0]/hair[0]` のように書く。空なら根を指す。
+/// A position in the tree, written like `head[0]/hair[0]`. Empty for the root.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodePath(pub(crate) Vec<(String, usize)>);
 
@@ -15,7 +15,7 @@ impl NodePath {
         NodePath(steps)
     }
 
-    /// 親の位置と、その中でのスロットと番号。根なら `None`。
+    /// The parent's position, and the slot and index in it. `None` for the root.
     pub fn split_last(&self) -> Option<(NodePath, &str, usize)> {
         let ((slot, index), parent) = self.0.split_last()?;
         Some((NodePath(parent.to_vec()), slot, *index))
@@ -36,7 +36,7 @@ impl fmt::Display for NodePath {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("`{0}` は `head[0]/hair[0]` の形ではありません")]
+#[error("`{0}` is not in the form `head[0]/hair[0]`")]
 pub struct PathError(String);
 
 impl FromStr for NodePath {

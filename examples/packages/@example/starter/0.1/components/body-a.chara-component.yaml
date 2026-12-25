@@ -1,0 +1,67 @@
+id: body-a
+rig: "@charasprite/base/humanoid"
+kind: body
+shapes: ["@charasprite/base/slim"]
+areas:
+  1: {name: outline, shared: skin_outline}
+  2: {name: skin,    shared: skin}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: body
+        art:
+          stand:
+            Down: {name: stand/down, at: [[14, 20]]}
+            Up: {name: stand/down, at: [[14, 20]]}
+            Right: {name: stand/right, at: [[19, 20]]}
+          sit:
+            Down: {name: sit/down, at: [[14, 24]]}
+            Up: {name: sit/down, at: [[14, 24]]}
+            Right: {name: sit/right, at: [[19, 24]]}
+          walk:
+            Down: {name: walk/down, order: [0, 1, 2, 1], at: [[14, 20], [14, 19], [14, 20], [14, 19]]}
+            Up: {name: walk/down, order: [2, 1, 0, 1], at: [[14, 20], [14, 19], [14, 20], [14, 19]]}
+            Right: {name: walk/right, order: [0, 1, 2, 1], at: [[17, 20], [19, 19], [17, 20], [19, 19]]}
+    offsets:  # the head is measured from neck, the others from anchors
+      head:
+        stand: {Down: [[0, 0]], Up: [[0, 0]], Right: [[0, 0]]}
+        sit: {Down: [[0, 4]], Up: [[0, 4]], Right: [[0, 4]]}
+        walk:
+          Down: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Up: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Right: [[0, 0], [0, -1], [0, 0], [0, -1]]
+      tail:
+        stand: {Down: [[0, 0]], Up: [[0, 0]], Right: [[-4, 0]]}
+        sit: {Down: [[0, 4]], Up: [[0, 4]], Right: [[-4, 4]]}
+        walk:
+          Down: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Up: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Right: [[-4, 0], [-4, -1], [-4, 0], [-4, -1]]
+      wings:
+        stand: {Down: [[0, 0]], Up: [[0, 0]], Right: [[-4, 0]]}
+        sit: {Down: [[0, 4]], Up: [[0, 4]], Right: [[-4, 4]]}
+        walk:
+          Down: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Up: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Right: [[-4, 0], [-4, -1], [-4, 0], [-4, -1]]
+      back:
+        stand: {Down: [[0, 0]], Up: [[0, 0]], Right: [[-4, 0]]}
+        sit: {Down: [[0, 4]], Up: [[0, 4]], Right: [[-4, 4]]}
+        walk:
+          Down: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Up: [[0, 0], [0, -1], [0, 0], [0, -1]]
+          Right: [[-4, 0], [-4, -1], [-4, 0], [-4, -1]]
+      right_hand:
+        stand: {Down: [[0, 0]], Up: [[16, 0]], Right: [[8, 0]]}
+        sit: {Down: [[0, 4]], Up: [[16, 4]], Right: [[8, 4]]}
+        walk:
+          Down: [[0, -2], [0, -1], [0, 2], [0, -1]]
+          Up: [[16, -2], [16, -1], [16, 2], [16, -1]]
+          Right: [[6, 0], [8, -1], [10, 0], [8, -1]]
+      left_hand:
+        stand: {Down: [[0, 0]], Up: [[-16, 0]], Right: [[-8, 0]]}
+        sit: {Down: [[0, 4]], Up: [[-16, 4]], Right: [[-8, 4]]}
+        walk:
+          Down: [[0, 2], [0, -1], [0, -2], [0, -1]]
+          Up: [[-16, 2], [-16, -1], [-16, -2], [-16, -1]]
+          Right: [[-6, 0], [-8, -1], [-10, 0], [-8, -1]]

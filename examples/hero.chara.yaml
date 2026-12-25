@@ -1,0 +1,5 @@
+format: 1
+components:  # what the looks can use
+  - "@example/starter"
+  - "@example/winter/cap"  # only the cap, not the coat
+default: hero-normal

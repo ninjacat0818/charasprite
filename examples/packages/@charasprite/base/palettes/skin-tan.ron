@@ -1,6 +1,0 @@
-(
-  id: "skin-tan",
-  rig: "@charasprite/base/humanoid",
-  group: "skin",
-  colors: ["#5A3022", "#8F5538", "#BD7C54", "#DDA47A"],
-)

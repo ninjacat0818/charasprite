@@ -1,20 +1,17 @@
-//! ビューで使う絵と、実際に描くポーズを決める。
+//! Determines the art to use in a view and the pose that is actually drawn.
 
-use std::path::Path;
+use charasprite_format::{Art, ArtDef, Component, DataId, Kind, Node, Picture, Rig, View};
 
-use charasprite_format::{Art, ArtDef, Component, DataId, Kind, Node, Rig, View};
+use crate::{Character, Drawing, Drawings, NodePath, character::tier_of};
 
-use crate::{Character, NodePath, character::tier_of};
-
-/// 部品を描けない理由。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+/// Why a component cannot be drawn.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Reason {
-    #[error("ビューの絵がありません")]
+    #[error("no art for the view")]
     NoArt,
-    #[error("体型が合いません")]
-    BodyType,
-    #[error("頭の型が合いません")]
-    HeadType,
+    /// The shape of the nearest component of this kind above it.
+    #[error("{0} shape does not match")]
+    Shape(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -25,12 +22,12 @@ pub struct Undrawable {
     pub reason: Reason,
 }
 
-/// 代わりのポーズで描くことになるポーズ。
+/// A pose that is drawn as another pose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoseFallback {
     pub pose: String,
     pub used: String,
-    /// 原因の部品。空なら、ビューが対応していない。
+    /// Components that cause it. If empty, the view does not support the pose.
     pub causes: Vec<NodePath>,
 }
 
@@ -38,25 +35,27 @@ pub struct PoseFallback {
 pub struct ViewReport {
     pub undrawable: Vec<Undrawable>,
     pub fallbacks: Vec<PoseFallback>,
-    /// ビューの `omits` で描かない部品。その子は含めない。
+    /// Components not drawn because of the view's `omits`. Their children are not included.
     pub omitted: Vec<NodePath>,
+    /// Components whose art has no shadows, so `Shadow::Drawn` adds nothing.
+    pub unshaded: Vec<NodePath>,
 }
 
-/// 使う絵を決めた部品。木をたどる順に並べる。
+/// Components whose art has been determined, in the order of traversing the tree.
 pub(crate) struct Placed<'a> {
     pub path: NodePath,
     pub parent: Option<usize>,
-    /// 付いているスロット。根なら空。
+    /// The slot it is attached to. Empty for the root.
     pub slot: &'a str,
     pub node: &'a Node,
     pub component: &'a Component,
     pub kind: &'a Kind,
     pub art: &'a ArtDef,
-    /// `ByBody` と `ByHead` で、合った型。
+    /// The drawings that belong to the component or the extra art.
+    pub drawings: &'a Drawings,
+    /// The shape that matched, if the kind has `fits`.
     pub matched: Option<&'a DataId>,
-    /// 絵のあるパッケージのフォルダ。
-    pub dir: &'a Path,
-    /// 使う追加の絵。
+    /// The extra art to use.
     pub extra: Option<&'a DataId>,
     pub tier: Option<usize>,
 }
@@ -69,7 +68,7 @@ pub(crate) struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// `ancestor` が `index` 自身か、その祖先か。
+    /// Whether `ancestor` is `index` itself or its ancestor.
     pub fn contains(&self, ancestor: usize, index: usize) -> bool {
         let mut next = Some(index);
         while let Some(i) = next {
@@ -81,7 +80,27 @@ impl Scene<'_> {
         false
     }
 
-    /// 実際に描くポーズと、最初に対応していなかった部品。
+    fn unshaded(&self) -> Vec<NodePath> {
+        let shaded = |p: &Placed| {
+            let def = p.art;
+            let states = def.states.values().flat_map(|state| &state.parts);
+            let pictures = def.parts.iter().chain(states);
+            pictures
+                .flat_map(|part| part.art.values())
+                .flat_map(|directions| directions.values())
+                .filter_map(Picture::frames)
+                .filter_map(|frames| Some((frames, p.drawings.get(&frames.name)?)))
+                .flat_map(|(frames, drawings)| {
+                    let numbers = frames.numbers(drawings.len()).into_iter();
+                    numbers.filter_map(|number| drawings.get(number))
+                })
+                .any(Drawing::has_shadow)
+        };
+        let placed = self.placed.iter().filter(|p| !shaded(p));
+        placed.map(|p| p.path.clone()).collect()
+    }
+
+    /// The pose actually drawn, and the components that did not support the first pose.
     pub fn pose(&self, requested: &str) -> Option<(String, Vec<NodePath>)> {
         if self.view.default_pose_only {
             self.rig.poses.get(requested)?;
@@ -89,19 +108,14 @@ impl Scene<'_> {
         }
         let mut pose = requested;
         let mut causes = Vec::new();
-        // 循環していないことは検証済み
+        // Validation has confirmed that there is no cycle
         loop {
             let fallback = &self.rig.poses.get(pose)?.fallback;
             let blocking: Vec<_> = self
                 .placed
                 .iter()
                 .filter(|p| p.kind.by_pose)
-                .filter(|p| {
-                    p.art
-                        .parts
-                        .iter()
-                        .any(|part| !part.images.contains_key(pose))
-                })
+                .filter(|p| p.art.parts.iter().any(|part| !part.art.contains_key(pose)))
                 .map(|p| p.path.clone())
                 .collect();
             let in_view = self.view.poses.contains_key(pose);
@@ -119,11 +133,12 @@ impl Scene<'_> {
 }
 
 impl Character {
-    /// そのビューで描けない部品と、代わりのポーズになるポーズを調べる。
-    /// ビューがないか、別の骨組みのものなら `None`。
+    /// Finds the components that cannot be drawn in the view, and the poses that fall back.
+    /// `None` if the view does not exist or belongs to another rig.
     pub fn check_view(&self, view: &DataId) -> Option<ViewReport> {
+        let view = &self.resolve(view);
         let found = self.library().view(view)?;
-        if found.rig != self.def().rig {
+        if found.rig != *self.rig() {
             return None;
         }
         Some(match self.scene(view)? {
@@ -143,6 +158,7 @@ impl Character {
                 ViewReport {
                     undrawable: Vec::new(),
                     fallbacks: changed.collect(),
+                    unshaded: scene.unshaded(),
                     omitted: scene.omitted,
                 }
             }
@@ -151,41 +167,46 @@ impl Character {
 
     pub(crate) fn scene(&self, view_id: &DataId) -> Option<Result<Scene<'_>, Vec<Undrawable>>> {
         let library = self.library();
-        let rig = library.rig(&self.def().rig)?;
+        let view_id = &self.resolve(view_id);
+        let rig = library.rig(self.rig())?;
         let view = library.view(view_id)?;
-        if view.rig != self.def().rig {
+        if view.rig != *self.rig() {
             return None;
         }
-        let body = library.component(&self.def().root.component)?;
         let mut placed: Vec<Placed> = Vec::new();
         let mut undrawable = Vec::new();
         let mut omitted = Vec::new();
-        // 積んだ順の逆に取り出すので、逆順に積んで木の順にたどる
-        let mut next = vec![(&self.def().root, NodePath::root(), None, "", None)];
-        while let Some((node, path, parent, slot, head)) = next.pop() {
+        // Every component visited, with the index of its parent. Includes those that cannot be drawn
+        let mut visited: Vec<(&Component, Option<usize>)> = Vec::new();
+        // Items come out in the reverse order of pushing, so push in reverse to follow the tree order
+        let mut next = vec![(&self.look().root, NodePath::root(), None, "", None)];
+        while let Some((node, path, parent, slot, above)) = next.pop() {
             let component = library.component(&node.component)?;
             let kind = rig.kinds.get(&component.kind)?;
             if view.omits.contains(&component.kind) {
                 omitted.push(path);
                 continue;
             }
-            let head: Option<&Component> = if rig.head.as_ref() == Some(&component.kind) {
-                Some(component)
-            } else {
-                head
-            };
+            visited.push((component, above));
+            let this = Some(visited.len() - 1);
             let extra = node.arts.get(view_id);
-            let (owner, art) = match extra {
-                Some(id) => (id, library.extra_art(id).map(|extra| &extra.art)),
-                None => (&node.component, component.views.get(view_id)),
+            let (folder, owner) = match extra {
+                Some(id) => ("arts", id),
+                None => ("components", &node.component),
+            };
+            let art = match extra {
+                Some(id) => library.extra_art(id).map(|extra| &extra.art),
+                None => component.views.get(view_id),
             };
             let chosen = match art {
                 None => Err(Reason::NoArt),
                 Some(Art::Common(def)) => Ok((def, None)),
-                Some(Art::ByBody(defs)) => choose(&body.body_types, defs).ok_or(Reason::BodyType),
-                Some(Art::ByHead(defs)) => head
-                    .and_then(|head| choose(&head.head_types, defs))
-                    .ok_or(Reason::HeadType),
+                Some(Art::ByShape(defs)) => {
+                    let base = kind.fits.as_ref()?;
+                    nearest(&visited, above, base)
+                        .and_then(|found| choose(&found.shapes, defs))
+                        .ok_or_else(|| Reason::Shape(base.clone()))
+                }
             };
             let index = match chosen {
                 Ok((art, matched)) => {
@@ -197,8 +218,10 @@ impl Character {
                         component,
                         kind,
                         art,
+                        drawings: library
+                            .package(owner.package())?
+                            .drawings(folder, owner.name()),
                         matched,
-                        dir: &library.package(owner.package())?.dir,
                         extra,
                         tier: tier_of(library, component),
                     });
@@ -215,7 +238,7 @@ impl Character {
             };
             for (slot, children) in node.slots.iter().rev() {
                 for (i, child) in children.iter().enumerate().rev() {
-                    next.push((child, path.child(slot, i), index, slot, head));
+                    next.push((child, path.child(slot, i), index, slot, this));
                 }
             }
         }
@@ -232,10 +255,30 @@ impl Character {
     }
 }
 
-/// 優先順に型を見て、最初に合う絵を選ぶ。
-fn choose<'a>(types: &'a [DataId], defs: &'a [ArtDef]) -> Option<(&'a ArtDef, Option<&'a DataId>)> {
-    types.iter().find_map(|id| {
-        let def = defs.iter().find(|def| def.types.contains(id))?;
+/// The nearest component of the kind, going up the tree from `from`.
+fn nearest<'a>(
+    visited: &[(&'a Component, Option<usize>)],
+    from: Option<usize>,
+    kind: &str,
+) -> Option<&'a Component> {
+    let mut next = from;
+    while let Some(index) = next {
+        let (component, above) = visited[index];
+        if component.kind == kind {
+            return Some(component);
+        }
+        next = above;
+    }
+    None
+}
+
+/// Looks at the shapes in order of preference and chooses the first art that matches.
+fn choose<'a>(
+    shapes: &'a [DataId],
+    defs: &'a [ArtDef],
+) -> Option<(&'a ArtDef, Option<&'a DataId>)> {
+    shapes.iter().find_map(|id| {
+        let def = defs.iter().find(|def| def.shapes.contains(id))?;
         Some((def, Some(id)))
     })
 }

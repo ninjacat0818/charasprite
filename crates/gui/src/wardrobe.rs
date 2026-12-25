@@ -1,48 +1,41 @@
-//! 着せ替え画面の状態と操作。bevyには依存しない。
+//! State and operations of the dress-up screen. Does not depend on Bevy.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 use charasprite::{
-    Character, EditError, Library, NodePath, RenderError,
-    format::{
-        self, CharacterDef, Color, Component, Count, DataId, Direction, Display, Kind, Light, Node,
-        Rig, Scope, Slot,
-    },
+    Character, EditError, Library, NodePath, Project, RenderError, SaveError,
+    format::{Color, Component, Count, DataId, Direction, Display, Kind, Node, Rig, Shadow, Slot},
     image::{RgbaImage, imageops},
 };
 
-/// 選んでいるスロット。
+/// The selected slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub parent: NodePath,
     pub slot: String,
 }
 
-/// スロットの一覧の1行。
+/// A row in the list of slots.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub place: Place,
     pub depth: usize,
-    /// 付いている部品の名前。
+    /// Names of the attached components.
     pub worn: Vec<String>,
 }
 
-/// スロットに付けられる部品。
+/// A component that can be attached to the slot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
     pub component: DataId,
-    /// すでに付いていれば、その位置。
+    /// Its index, if it is already attached.
     pub worn: Option<NodePath>,
-    /// 選んだときに起きることや、選べない理由。
+    /// What happens when it is chosen, or why it cannot be.
     pub note: Option<String>,
     pub allowed: bool,
 }
 
-/// 色を選べるところ。
+/// A color that can be chosen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorChoice {
     pub label: String,
@@ -52,25 +45,44 @@ pub struct ColorChoice {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColorTarget {
-    /// 肌など、全体の色。
+    /// A color shared by the whole character, such as skin.
     Shared(String),
     Part(NodePath, String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Swatch {
-    pub palette: DataId,
     pub color: Color,
     pub selected: bool,
 }
 
-/// 表示する絵。接地影を下に重ねてある。
+/// Colors offered in addition to the ones already used.
+const SWATCHES: [u32; 20] = [
+    0x34262E, 0x4A4E5C, 0x8E96A8, 0xF7EEDA, 0x4A1B22, 0xB34F5C, 0xE08F9A, 0xD98A3D, 0xF2C94C,
+    0x24502F, 0x5B9A55, 0xA6CF8A, 0x1C2748, 0x4A6BA8, 0x7698D0, 0x4B2F6B, 0x8B66B8, 0x54301F,
+    0x8A6036, 0xF0B090,
+];
+
+/// Direction and depth used for [`Shadow::Computed`].
+pub const SHADOWS: [(&str, Shadow); 3] = [
+    ("Drawn", Shadow::Drawn),
+    (
+        "Computed",
+        Shadow::Computed {
+            light: (-1, -1, 2),
+            depth: 1,
+        },
+    ),
+    ("Off", Shadow::Off),
+];
+
+/// The art to show, with the ground shadow under it.
 #[derive(Debug, Clone)]
 pub struct Preview {
     pub frames: Vec<RgbaImage>,
-    /// 1コマの長さ。
+    /// Duration of one frame.
     pub frame_ms: u32,
-    /// 画像の中での、ビューのキャンバスの左上。
+    /// Top-left corner of the view's canvas within the image.
     pub origin: (i32, i32),
     pub canvas: (u32, u32),
     pub size: (u32, u32),
@@ -79,80 +91,92 @@ pub struct Preview {
 struct Entry {
     name: String,
     character: Character,
-    /// 読み込んだときの状態。
+    /// The state when loaded or last saved.
     original: Character,
 }
 
+impl Entry {
+    fn is_changed(&self) -> bool {
+        self.character.to_look() != self.original.to_look()
+    }
+}
+
 pub struct Wardrobe {
+    project: Project,
     library: Arc<Library>,
     entries: Vec<Entry>,
     current: usize,
     view: Option<DataId>,
     pose: String,
     direction: Direction,
-    pub light: bool,
+    pub shadow: Shadow,
     selected: Option<Place>,
-    /// 直前の操作の結果。
+    /// The name being typed for a new look.
+    pub naming: Option<String>,
+    /// The result of the last operation.
     pub message: String,
 }
 
 impl Wardrobe {
-    /// フォルダの中の `*.ron` をキャラクターとして、`packages/` を素材として読む。
+    /// Loads the project in the folder. Each look of its characters is an entry.
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let library = Library::load(dir.join("packages")).map_err(|e| e.to_string())?;
-        let library = Arc::new(library);
-        let mut problems: Vec<String> = library
-            .excluded()
-            .values()
-            .flatten()
-            .map(|p| format!("除外: {p}"))
-            .collect();
-        let read = |e: std::io::Error| format!("`{}` を読めません: {e}", dir.display());
-        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
-            .and_then(|entries| entries.map(|e| Ok(e?.path())).collect())
-            .map_err(read)?;
-        paths.retain(|path| path.extension().is_some_and(|e| e == "ron"));
-        paths.sort();
+        let project = Project::load(dir).map_err(|e| format!("`{}`: {e}", dir.display()))?;
+        let library = project.library().clone();
+        let excluded = library.excluded().values().flatten();
+        let mut problems: Vec<String> = excluded.map(|p| format!("excluded: {p}")).collect();
+        problems.extend(project.problems().iter().map(ToString::to_string));
         let mut entries = Vec::new();
-        for path in paths {
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            match open(&library, &path) {
+        for (name, look) in project.looks() {
+            match project.wear(look.clone()) {
                 Ok(character) => entries.push(Entry {
-                    name: name.into_owned(),
+                    name: name.clone(),
                     original: character.clone(),
                     character,
                 }),
-                Err(error) => problems.push(format!("{name}: {error}")),
+                Err(found) => problems.extend(found.iter().map(|p| format!("{name}: {p}"))),
             }
         }
         if entries.is_empty() {
-            problems.insert(0, format!("`{}` にキャラクターがありません", dir.display()));
+            problems.insert(
+                0,
+                format!(
+                    "there are no looks (`*.chara-look.yaml`) in `{}`",
+                    dir.display()
+                ),
+            );
             return Err(problems.join("\n"));
         }
         let mut wardrobe = Wardrobe {
+            project,
             library,
             entries,
             current: 0,
             view: None,
             pose: String::new(),
             direction: Direction::Down,
-            light: true,
+            shadow: Shadow::Drawn,
             selected: None,
+            naming: None,
             message: problems.join("\n"),
         };
         wardrobe.settle();
         Ok(wardrobe)
     }
 
+    /// The names of the looks, and whether each has changes that are not saved.
     pub fn names(&self) -> impl Iterator<Item = (&str, bool)> {
-        let current = self.current;
-        let names = self.entries.iter().enumerate();
-        names.map(move |(i, entry)| (entry.name.as_str(), i == current))
+        let entries = self.entries.iter();
+        entries.map(|entry| (entry.name.as_str(), entry.is_changed()))
+    }
+
+    pub fn current(&self) -> usize {
+        self.current
     }
 
     pub fn choose(&mut self, index: usize) {
         if index < self.entries.len() {
             self.current = index;
+            self.naming = None;
             self.message.clear();
             self.settle();
         }
@@ -167,21 +191,87 @@ impl Wardrobe {
     }
 
     pub fn is_changed(&self) -> bool {
-        let entry = &self.entries[self.current];
-        entry.character.to_def() != entry.original.to_def()
+        self.entries[self.current].is_changed()
     }
 
-    /// 読み込んだときの状態に戻す。
+    /// Whether saving loses the comments in the file.
+    pub fn loses_comments(&self) -> bool {
+        self.project.has_comments(&self.entries[self.current].name)
+    }
+
+    /// Writes the current look over its file.
+    pub fn save(&mut self) {
+        let entry = &mut self.entries[self.current];
+        let result = self
+            .project
+            .save_look(&entry.name, entry.character.to_look());
+        self.message = match result {
+            Ok(()) => {
+                entry.original = entry.character.clone();
+                format!("Saved {}", entry.name)
+            }
+            Err(error @ SaveError::Changed(_)) => {
+                format!(
+                    "Not saved: {error}. Save it as a new look, or restart to read the file again"
+                )
+            }
+            Err(error) => format!("Not saved: {error}"),
+        };
+    }
+
+    /// Starts typing the name of a new look, with a name that is not used yet.
+    pub fn start_naming(&mut self) {
+        let character = &self.character().look().character;
+        let mut names = (2..).map(|number| format!("{character}-{number}"));
+        self.naming = names.find(|name| !self.project.looks().contains_key(name));
+        self.message.clear();
+    }
+
+    pub fn cancel_naming(&mut self) {
+        self.naming = None;
+        self.message.clear();
+    }
+
+    /// Saves the current state as a new look and chooses it. The look it was made from returns to its
+    /// saved state.
+    pub fn save_as_new(&mut self) {
+        let Some(name) = self.naming.clone() else {
+            return;
+        };
+        let name = name.trim().to_owned();
+        let character = self.character().clone();
+        if let Err(error) = self.project.add_look(&name, character.to_look()) {
+            self.message = format!("Not saved: {error}");
+            return;
+        }
+        let entry = &mut self.entries[self.current];
+        entry.character = entry.original.clone();
+        let index = self.entries.partition_point(|entry| entry.name < name);
+        self.message = format!("Saved {name}");
+        self.entries.insert(
+            index,
+            Entry {
+                name,
+                original: character.clone(),
+                character,
+            },
+        );
+        self.current = index;
+        self.naming = None;
+        self.settle();
+    }
+
+    /// Returns to the state when loaded or last saved.
     pub fn reset(&mut self) {
         let entry = &mut self.entries[self.current];
         entry.character = entry.original.clone();
-        self.message = "読み込んだときの状態に戻しました".to_owned();
+        self.message = "Reset to the saved state".to_owned();
         self.settle();
     }
 
     fn rig(&self) -> &Rig {
-        let id = &self.character().def().rig;
-        self.library.rig(id).expect("検証済みのキャラクター")
+        let id = self.character().rig();
+        self.library.rig(id).expect("the character is valid")
     }
 
     fn kind_at(&self, path: &NodePath) -> Option<&Kind> {
@@ -201,7 +291,7 @@ impl Wardrobe {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// 選択や表示の指定が今のキャラクターに合わなくなっていたら、合うものに直す。
+    /// Corrects selections and display settings that no longer fit the current character.
     fn settle(&mut self) {
         let views = self.views();
         if !self.view.as_ref().is_some_and(|view| views.contains(view)) {
@@ -219,7 +309,7 @@ impl Wardrobe {
         let rows = self.rows();
         let valid = |place: &Place| rows.iter().any(|row| row.place == *place);
         if !self.selected.as_ref().is_some_and(valid) {
-            // 根に付くもののうち、最もたくさん付いているスロットを選んでおく
+            // Preselect the slot of the root that has the most components
             let top = rows.iter().filter(|row| row.depth == 0);
             let row = top.rev().max_by_key(|row| row.worn.len());
             self.selected = row.map(|row| row.place.clone());
@@ -227,7 +317,7 @@ impl Wardrobe {
     }
 
     pub fn views(&self) -> Vec<DataId> {
-        self.library.views_of(&self.character().def().rig)
+        self.library.views_of(self.character().rig())
     }
 
     pub fn view(&self) -> Option<&DataId> {
@@ -276,7 +366,7 @@ impl Wardrobe {
         self.settle();
     }
 
-    /// 部品が付いているか、付けられるスロットを、木の順に並べる。
+    /// Lists the slots that have components or accept them, in tree order.
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         self.add_rows(&NodePath::root(), 0, &mut rows);
@@ -307,18 +397,13 @@ impl Wardrobe {
         }
     }
 
-    /// スロットが受け入れる種類の部品。
+    /// Components that the character can use, of the kinds that the slot accepts.
     fn accepted<'a>(&'a self, slot: &'a Slot) -> impl Iterator<Item = (DataId, &'a Component)> {
-        let rig = &self.character().def().rig;
-        self.library.packages().iter().flat_map(move |(id, data)| {
-            data.components
-                .values()
-                .filter(move |c| c.rig == *rig && slot.accepts.contains(&c.kind))
-                .filter_map(move |c| Some((id.data(&c.id)?, c)))
-        })
+        let usable = self.character().usable();
+        usable.filter(|(_, component)| slot.accepts.contains(&component.kind))
     }
 
-    /// 選んでいるスロットに付けられる部品。
+    /// Components that can be attached to the selected slot.
     pub fn candidates(&self) -> Vec<Candidate> {
         let Some(place) = &self.selected else {
             return Vec::new();
@@ -338,16 +423,16 @@ impl Wardrobe {
             };
             if candidate.worn.is_some() {
                 if slot.count == Count::One {
-                    candidate.note = Some("必須".to_owned());
+                    candidate.note = Some("required".to_owned());
                     candidate.allowed = false;
                 }
             } else {
-                // 実際に付けてみて、何が起きるかを確かめる
+                // Actually attach it to see what happens
                 let mut trial = self.character().clone();
-                match put_on(&self.library, &mut trial, place, slot, &candidate.component) {
+                match put_on(&mut trial, place, slot, &candidate.component) {
                     Ok(removed) => {
                         if !removed.is_empty() {
-                            candidate.note = Some(format!("{} と交換", removed.join("、")));
+                            candidate.note = Some(format!("replaces {}", removed.join(", ")));
                         }
                         if let Some(reason) = self.undrawable(&trial, &candidate.component) {
                             candidate.note = Some(reason);
@@ -365,7 +450,7 @@ impl Wardrobe {
         found
     }
 
-    /// 今のビューで `component` を描けなければ、その理由。
+    /// Why `component` cannot be drawn in the current view, if so.
     fn undrawable(&self, character: &Character, component: &DataId) -> Option<String> {
         let report = character.check_view(self.view.as_ref()?)?;
         let mut undrawable = report.undrawable.iter();
@@ -373,7 +458,7 @@ impl Wardrobe {
         Some(found.reason.to_string())
     }
 
-    /// 選んでいるスロットの部品を、付いていれば外し、付いていなければ付ける。
+    /// Detaches the component from the selected slot if it is attached, and attaches it otherwise.
     pub fn toggle(&mut self, component: &DataId) {
         let Some(place) = self.selected.clone() else {
             return;
@@ -384,15 +469,14 @@ impl Wardrobe {
         let result = if let Some(index) = index {
             let path = place.parent.child(&place.slot, index);
             let result = self.character_mut().detach(&path);
-            result.map(|_| format!("{name} を外しました"))
+            result.map(|_| format!("Detached {name}"))
         } else if let Some(slot) = self.slot_at(&place).cloned() {
-            let library = self.library.clone();
-            let result = put_on(&library, self.character_mut(), &place, &slot, component);
+            let result = put_on(self.character_mut(), &place, &slot, component);
             result.map(|removed| {
                 if removed.is_empty() {
-                    format!("{name} を付けました")
+                    format!("Attached {name}")
                 } else {
-                    format!("{name} を付け、{} を外しました", removed.join("、"))
+                    format!("Attached {name} and detached {}", removed.join(", "))
                 }
             })
         } else {
@@ -402,15 +486,19 @@ impl Wardrobe {
         self.settle();
     }
 
-    /// 全体の色と、選んでいるスロットの部品の色。
+    /// Shared colors and the colors of the components in the selected slot.
     pub fn colors(&self) -> Vec<ColorChoice> {
         let mut choices = Vec::new();
-        let def = self.character().def();
-        for (group, palette) in &def.colors {
+        let character = self.character();
+        for (name, default) in &self.rig().shared_colors {
+            if character.def().colors.contains_key(name) {
+                continue;
+            }
+            let current = character.shared_color(name).unwrap_or(*default);
             choices.push(ColorChoice {
-                label: format!("{group}(全体)"),
-                target: ColorTarget::Shared(group.clone()),
-                options: self.swatches(group, palette),
+                label: format!("{name} (shared)"),
+                target: ColorTarget::Shared(name.clone()),
+                options: swatches(*default, current),
             });
         }
         let Some(place) = &self.selected else {
@@ -420,58 +508,41 @@ impl Wardrobe {
             let Some(component) = self.library.component(&node.component) else {
                 continue;
             };
-            for (name, slot) in &component.colors {
-                let scope = self.rig().color_groups.get(&slot.group).map(|g| g.scope);
-                if scope != Some(Scope::Component) {
+            for area in component.areas.values() {
+                let (Some(default), Some(current)) = (area.color, character.area_color(node, area))
+                else {
                     continue;
-                }
+                };
                 let path = place.parent.child(&place.slot, index);
-                let current = node.colors.get(name).unwrap_or(&slot.base);
                 choices.push(ColorChoice {
-                    label: format!("{} / {name}", component.id),
-                    target: ColorTarget::Part(path, name.clone()),
-                    options: self.swatches(&slot.group, current),
+                    label: format!("{} / {}", component.id, area.name),
+                    target: ColorTarget::Part(path, area.name.clone()),
+                    options: swatches(default, current),
                 });
             }
         }
         choices
     }
 
-    fn swatches(&self, group: &str, current: &DataId) -> Vec<Swatch> {
-        let rig = &self.character().def().rig;
-        let packages = self.library.packages().iter();
-        packages
-            .flat_map(|(id, data)| data.palettes.values().map(move |p| (id, p)))
-            .filter(|(_, palette)| palette.rig == *rig && palette.group == group)
-            .filter_map(|(id, palette)| {
-                let palette_id = id.data(&palette.id)?;
-                Some(Swatch {
-                    selected: palette_id == *current,
-                    palette: palette_id,
-                    // 代表の色。絵で最も広く使われる、明るい方から2番目を見せる
-                    color: *palette.colors.iter().rev().take(2).next_back()?,
-                })
-            })
-            .collect()
-    }
-
-    pub fn set_color(&mut self, target: &ColorTarget, palette: DataId) {
-        let name = palette.name().to_owned();
+    pub fn set_color(&mut self, target: &ColorTarget, color: Color) {
         let character = self.character_mut();
         let result = match target {
-            ColorTarget::Shared(group) => character.set_shared_color(group, palette),
-            ColorTarget::Part(path, color) => character.set_color(path, color, palette),
+            ColorTarget::Shared(name) => character.set_shared_color(name, color),
+            ColorTarget::Part(path, name) => character.set_color(path, name, color),
         };
         self.message = match result {
-            Ok(()) => format!("色を {name} にしました"),
+            Ok(()) => format!("Changed the color to {color}"),
             Err(error) => error.to_string(),
         };
     }
 
-    /// 今の指定で全フレームを描く。描けなければ、その理由を返す。
+    /// Draws one cycle of the playback with the current settings, or returns why they cannot be drawn.
     pub fn preview(&self) -> Result<Preview, String> {
-        let view_id = self.view.as_ref().ok_or("この骨組みのビューがありません")?;
-        let view = self.library.view(view_id).ok_or("ビューがありません")?;
+        let view_id = self.view.as_ref().ok_or("this rig has no view")?;
+        let view = self
+            .library
+            .view(view_id)
+            .ok_or("the view does not exist")?;
         let text = |e: RenderError| match e {
             RenderError::Undrawable(list) => {
                 let lines: Vec<_> = list.iter().map(ToString::to_string).collect();
@@ -480,26 +551,23 @@ impl Wardrobe {
             e => e.to_string(),
         };
         let character = self.character();
-        let area = character
-            .area(view_id, &[&self.pose], &[self.direction])
+        let bounds = character
+            .bounds(view_id, &[&self.pose], &[self.direction])
             .map_err(text)?;
         let mut display = Display {
             view: view_id.clone(),
             pose: self.pose.clone(),
             direction: self.direction,
             time_ms: 0,
-            light: self.light.then_some(Light {
-                direction: (-1, -1, 2),
-                shadow_steps: 1,
-            }),
+            shadow: self.shadow,
         };
-        let first = character.render(&display, Some(area)).map_err(text)?;
+        let first = character.render(&display, Some(bounds)).map_err(text)?;
         let pose = &view.poses[&first.pose];
         let frame_ms = pose.frame_ms.unwrap_or(1000).max(1);
         let mut frames = Vec::new();
-        for frame in 0..pose.frames {
-            display.time_ms = u64::from(frame) * u64::from(frame_ms);
-            let shot = character.render(&display, Some(area)).map_err(text)?;
+        for step in 0..pose.cycle() {
+            display.time_ms = u64::from(step) * u64::from(frame_ms);
+            let shot = character.render(&display, Some(bounds)).map_err(text)?;
             let mut image = shot.shadow;
             imageops::overlay(&mut image, &shot.image, 0, 0);
             frames.push(image);
@@ -507,29 +575,37 @@ impl Wardrobe {
         Ok(Preview {
             frames,
             frame_ms,
-            origin: (-area.min.0, -area.min.1),
+            origin: (-bounds.min.0, -bounds.min.1),
             canvas: view.canvas,
-            size: area.size(),
+            size: bounds.size(),
         })
     }
+}
+
+/// The default and the current color, followed by [`SWATCHES`].
+fn swatches(default: Color, current: Color) -> Vec<Swatch> {
+    let presets = SWATCHES.map(|rgb| {
+        let [_, r, g, b] = rgb.to_be_bytes();
+        Color([r, g, b])
+    });
+    let mut found: Vec<Swatch> = Vec::new();
+    for color in [default, current].into_iter().chain(presets) {
+        if !found.iter().any(|swatch| swatch.color == color) {
+            found.push(Swatch {
+                color,
+                selected: color == current,
+            });
+        }
+    }
+    found
 }
 
 fn name_of(node: &Node) -> String {
     node.component.name().to_owned()
 }
 
-fn open(library: &Arc<Library>, path: &Path) -> Result<Character, String> {
-    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let def: CharacterDef = format::from_str(&text).map_err(|e| e.to_string())?;
-    Character::new(library.clone(), def).map_err(|problems| {
-        let lines: Vec<_> = problems.iter().map(ToString::to_string).collect();
-        lines.join("\n")
-    })
-}
-
-/// 部品を付け、代わりに外したものの名前を返す。失敗したら何も変えない。
+/// Attaches the component and returns the names of what it replaced. Changes nothing on failure.
 fn put_on(
-    library: &Library,
     character: &mut Character,
     place: &Place,
     slot: &Slot,
@@ -537,23 +613,12 @@ fn put_on(
 ) -> Result<Vec<String>, EditError> {
     let mut next = character.clone();
     let mut removed = Vec::new();
-    // まだ決まっていない全体の色は、絵を描いた色にしておく
-    if let Some(component) = library.component(id)
-        && let Some(rig) = library.rig(&component.rig)
-    {
-        for color in component.colors.values() {
-            let scope = rig.color_groups.get(&color.group).map(|g| g.scope);
-            if scope == Some(Scope::Character) && !next.def().colors.contains_key(&color.group) {
-                next.set_shared_color(&color.group, color.base.clone())?;
-            }
-        }
-    }
     let parent = next.get(&place.parent);
     let old = parent.and_then(|node| node.slots.get(&place.slot)?.first());
     match old.map(|node| node.component.clone()) {
         Some(old) if slot.count != Count::Many => {
             let path = place.parent.child(&place.slot, 0);
-            // 同じ種類なら、子と色を引き継ぐ
+            // Keep the children and colors if the kind is the same
             match next.replace(&path, id.clone()) {
                 Err(EditError::OtherKind) => {
                     next.detach(&path)?;
@@ -577,12 +642,16 @@ fn put_on(
 mod tests {
     use super::*;
 
-    /// `examples` の `hero` を選んだ状態。
+    /// `examples` with the look of `hero` selected.
     fn hero() -> Wardrobe {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
-        let mut wardrobe = Wardrobe::load(Path::new(dir)).unwrap();
+        select_hero(Path::new(dir))
+    }
+
+    fn select_hero(dir: &Path) -> Wardrobe {
+        let mut wardrobe = Wardrobe::load(dir).unwrap();
         assert_eq!(wardrobe.message, "");
-        let index = wardrobe.names().position(|(name, _)| name == "hero");
+        let index = wardrobe.names().position(|(name, _)| name == "hero-normal");
         wardrobe.choose(index.unwrap());
         wardrobe
     }
@@ -615,6 +684,80 @@ mod tests {
         assert!(wardrobe.is_changed());
         wardrobe.reset();
         assert!(!wardrobe.is_changed());
+    }
+
+    #[test]
+    fn offers_only_what_the_character_can_use() {
+        let mut wardrobe = hero();
+        select(&mut wardrobe, "outfit");
+        let names = |wardrobe: &Wardrobe| -> Vec<_> {
+            let candidates = wardrobe.candidates().into_iter();
+            candidates.map(|c| c.component.name().to_owned()).collect()
+        };
+        assert!(!names(&wardrobe).contains(&"coat".to_owned()));
+        let cat = wardrobe
+            .names()
+            .position(|(name, _)| name == "winter-cat-normal");
+        wardrobe.choose(cat.unwrap());
+        select(&mut wardrobe, "outfit");
+        assert!(names(&wardrobe).contains(&"coat".to_owned()));
+        // The colors fixed by the character
+        let mut colors = wardrobe.colors().into_iter();
+        assert!(!colors.any(|c| c.target == ColorTarget::Shared("skin".to_owned())));
+    }
+
+    #[test]
+    fn saves_over_a_look_and_as_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+        copy(Path::new(examples), dir.path());
+        let mut wardrobe = select_hero(dir.path());
+        let put_on_cap = |wardrobe: &mut Wardrobe| {
+            select(wardrobe, "headwear");
+            let cap = candidate(wardrobe, "cap").component;
+            wardrobe.toggle(&cap);
+        };
+        put_on_cap(&mut wardrobe);
+        let worn = wardrobe.character().to_look();
+
+        wardrobe.start_naming();
+        assert_eq!(wardrobe.naming.as_deref(), Some("hero-2"));
+        // A name in use changes nothing, and can be corrected
+        wardrobe.naming = Some("hero-normal".to_owned());
+        wardrobe.save_as_new();
+        assert!(wardrobe.message.contains("already exists"));
+        assert!(wardrobe.is_changed() && wardrobe.naming.is_some());
+        wardrobe.naming = Some(" hero-cap ".to_owned());
+        wardrobe.save_as_new();
+        assert_eq!(wardrobe.message, "Saved hero-cap");
+        let names: Vec<_> = wardrobe.names().collect();
+        assert_eq!(names[wardrobe.current()], ("hero-cap", false));
+        assert!(names.is_sorted() && names.iter().all(|(_, changed)| !changed));
+        assert_eq!(wardrobe.character().to_look(), worn);
+
+        // The original has not changed until it is saved itself
+        let normal = names.iter().position(|(name, _)| *name == "hero-normal");
+        wardrobe.choose(normal.unwrap());
+        assert_ne!(wardrobe.character().to_look(), worn);
+        put_on_cap(&mut wardrobe);
+        assert!(wardrobe.is_changed() && wardrobe.loses_comments());
+        wardrobe.save();
+        assert_eq!(wardrobe.message, "Saved hero-normal");
+        assert!(!wardrobe.is_changed() && !wardrobe.loses_comments());
+        assert_eq!(select_hero(dir.path()).character().to_look(), worn);
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let to = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(&entry.path(), &to);
+            } else {
+                std::fs::copy(entry.path(), to).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -658,12 +801,12 @@ mod tests {
                 continue;
             };
             let before = wardrobe.preview().unwrap().frames;
-            wardrobe.set_color(&choice.target, other.palette.clone());
+            wardrobe.set_color(&choice.target, other.color);
             assert_ne!(wardrobe.preview().unwrap().frames, before);
             let options = wardrobe.colors().swap_remove(index).options;
             assert!(options.contains(&Swatch {
                 selected: true,
-                ..other.clone()
+                ..*other
             }));
         }
     }

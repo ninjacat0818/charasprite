@@ -1,0 +1,38 @@
+id: short-hair
+rig: "@charasprite/base/humanoid"
+kind: hair
+areas:
+  1: {name: outline,   color: "#2E1A16"}
+  2: {name: hair,      color: "#7E4C2C"}
+  3: {name: highlight, color: "#A86F40"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/round"]
+      parts:
+        - layer: hair_front
+          art:
+            stand:
+              Down: {name: stand/down, at: [[14, 4]]}
+              Up: Hidden
+              Right: {name: stand/right, at: [[14, 4]]}
+        - layer: hair_back
+          art:
+            stand:
+              Down: Hidden
+              Up: {name: stand/up, at: [[14, 4]]}
+              Right: Hidden
+      states:
+        pressed:
+          parts:  # under a hat
+            - layer: hair_front
+              art:
+                stand:
+                  Down: {name: stand/down/pressed, at: [[14, 10]]}
+                  Up: Hidden
+                  Right: {name: stand/right/pressed, at: [[14, 10]]}
+            - layer: hair_back
+              art:
+                stand:
+                  Down: Hidden
+                  Up: {name: stand/up/pressed, at: [[14, 10]]}
+                  Right: Hidden

@@ -1,0 +1,20 @@
+id: sword
+rig: "@charasprite/base/humanoid"
+kind: held_right
+wear: {tier: outer, regions: [grip_right]}
+areas:
+  1: {name: blade_outline,   color: "#38404C"}
+  2: {name: blade,           color: "#A4B0BE"}
+  3: {name: blade_highlight, color: "#E4ECF2"}
+  4: {name: grip_outline,    color: "#3A2414"}
+  5: {name: grip,            color: "#8A6036"}
+  6: {name: grip_highlight,  color: "#B4874F"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: held_front
+        art:
+          stand:  # follows the hand through the offsets of the body
+            Down: {name: stand/down, at: [[11, 12]]}
+            Up: {name: stand/down, at: [[11, 12]]}
+            Right: {name: stand/down, at: [[11, 12]]}

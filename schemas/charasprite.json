@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite project",
+  "description": "`charasprite.yaml`, at the top of a project.",
+  "type": "object",
+  "properties": {
+    "dependencies": {
+      "description": "Packages that the characters can use and the minimum versions required.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^@[a-z0-9_-]+/[a-z0-9_-]+$": {
+          "$ref": "#/definitions/Version"
+        }
+      }
+    },
+    "format": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format"
+  ],
+  "definitions": {
+    "Version": {
+      "description": "`major.minor.patch`",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    }
+  }
+}

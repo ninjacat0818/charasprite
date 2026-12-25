@@ -2,21 +2,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Map, PackageId, Version};
 
-/// `package.ron`
+/// `chara-package.yaml`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Package {
+    #[cfg_attr(feature = "schema", schemars(extend("const" = crate::FORMAT)))]
     pub format: u32,
     pub id: PackageId,
     pub version: Version,
     pub license: String,
     pub credits: Vec<Credit>,
-    /// 直接参照するパッケージと、必要な最低の版。
+    /// Directly referenced packages and the minimum versions required.
     #[serde(default)]
-    pub requires: Map<PackageId, Version>,
+    pub dependencies: Map<PackageId, Version>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Credit {
     pub name: String,

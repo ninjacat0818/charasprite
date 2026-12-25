@@ -1,0 +1,6 @@
+format: 1
+id: "@example/winter"
+version: "0.1.0"
+license: CC0-1.0
+credits: [{name: charasprite}]
+dependencies: {"@charasprite/base": "0.1.0"}

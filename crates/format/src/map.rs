@@ -10,8 +10,8 @@ use serde::{
     de::{Error, MapAccess, Visitor},
 };
 
-/// 同じキーを2回書くとエラーになる `BTreeMap`。
-/// ふつうの `BTreeMap` は、先に書いた方を黙って捨ててしまう。
+/// A `BTreeMap` that rejects writing the same key twice.
+/// A plain `BTreeMap` silently discards the earlier one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Map<K, V>(BTreeMap<K, V>);
@@ -81,7 +81,7 @@ where
                 let mut map = BTreeMap::new();
                 while let Some(key) = access.next_key::<K>()? {
                     if map.contains_key(&key) {
-                        return Err(A::Error::custom(format!("キー {key:?} が重複しています")));
+                        return Err(A::Error::custom(format!("duplicate key {key:?}")));
                     }
                     map.insert(key, access.next_value()?);
                 }

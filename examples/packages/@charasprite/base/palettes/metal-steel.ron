@@ -1,6 +1,0 @@
-(
-  id: "metal-steel",
-  rig: "@charasprite/base/humanoid",
-  group: "metal",
-  colors: ["#38404C", "#6A7686", "#A4B0BE", "#E4ECF2"],
-)

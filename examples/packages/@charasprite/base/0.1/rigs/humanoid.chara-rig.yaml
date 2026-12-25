@@ -1,0 +1,45 @@
+id: humanoid
+poses: {stand: {}, sit: {fallback: stand}, walk: {}, run: {fallback: walk}}
+default_pose: stand
+shared_colors: {skin: "#F0B090", skin_outline: "#8A4B3C"}  # used when the character does not choose one
+wear:
+  tiers: [underwear, inner, middle, outer]  # innermost first
+  regions: [
+    head, neck, torso, arms, hands, legs, feet,
+    grip_right, grip_left,  # inside the hand; gloves use hands
+  ]
+root: body
+head: head  # kind drawn at the neck of the view
+kinds:
+  body:
+    by_pose: true
+    slots:
+      head:   {accepts: [head], count: One}
+      outfit: {accepts: [clothes], count: Many}  # innermost first
+      tail:   {accepts: [tail], count: Optional}
+      wings:  {accepts: [wings], count: Optional}
+      right_hand: {accepts: [held_right], count: Optional}
+      left_hand:  {accepts: [held_left], count: Optional}
+      back:       {accepts: [carried], count: Many}
+  head:
+    slots:
+      face:     {accepts: [face], count: One}
+      hair:     {accepts: [hair], count: Optional}
+      features: {accepts: [head_feature], count: Many}  # animal ears and horns
+      headwear: {accepts: [headwear], count: Many}
+  clothes:
+    by_pose: true
+    fits: body
+    wearable: [neck, torso, arms, hands, legs, feet]  # cannot occupy head
+    slots:
+      decoration: {accepts: [accessory], count: Many}
+  headwear: {fits: head, wearable: [head, neck]}
+  hair: {fits: head, states: [pressed, hooded]}
+  face: {fits: head}
+  head_feature: {fits: head, states: [pressed, hooded]}
+  tail: {states: [tucked]}
+  wings: {states: [folded]}
+  held_right: {tiers: [outer], wearable: [grip_right, grip_left]}
+  held_left:  {tiers: [outer], wearable: [grip_left]}
+  carried: {}
+  accessory: {}

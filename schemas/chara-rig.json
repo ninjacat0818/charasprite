@@ -1,0 +1,210 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite rig",
+  "description": "A rig. Defines the meaning that does not depend on the viewpoint.",
+  "type": "object",
+  "properties": {
+    "default_pose": {
+      "type": "string"
+    },
+    "head": {
+      "description": "The kind that is drawn at the `neck` of the view.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "kinds": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9_-]+$": {
+          "$ref": "#/definitions/Kind"
+        }
+      }
+    },
+    "poses": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9_-]+$": {
+          "$ref": "#/definitions/RigPose"
+        }
+      }
+    },
+    "root": {
+      "description": "The kind at the root of the tree.",
+      "type": "string"
+    },
+    "shared_colors": {
+      "description": "Colors shared by the whole character, and the color used when the character does not choose one.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9_-]+$": {
+          "$ref": "#/definitions/Color"
+        }
+      }
+    },
+    "wear": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/WearRules"
+        }
+      ],
+      "default": {
+        "regions": [],
+        "tiers": []
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "poses",
+    "default_pose",
+    "root",
+    "kinds"
+  ],
+  "definitions": {
+    "Color": {
+      "description": "`#RRGGBB`",
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$"
+    },
+    "Count": {
+      "type": "string",
+      "enum": [
+        "One",
+        "Optional",
+        "Many"
+      ]
+    },
+    "Kind": {
+      "description": "A kind of component.",
+      "type": "object",
+      "properties": {
+        "by_pose": {
+          "type": "boolean",
+          "default": false
+        },
+        "fits": {
+          "description": "Has art for each shape of this kind. The nearest component of the kind above it in the tree decides.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "slots": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9_-]+$": {
+              "$ref": "#/definitions/Slot"
+            }
+          }
+        },
+        "states": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Name"
+          }
+        },
+        "tiers": {
+          "description": "Tiers it may use. All of them when omitted.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "wearable": {
+          "description": "Regions it may occupy. If present, the component has a tier and regions.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Name": {
+      "description": "Name of lowercase letters, digits, `-` and `_`",
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "RigPose": {
+      "type": "object",
+      "properties": {
+        "fallback": {
+          "description": "The pose used instead when this one is not supported.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Slot": {
+      "type": "object",
+      "properties": {
+        "accepts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "count": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "accepts",
+        "count"
+      ]
+    },
+    "WearRules": {
+      "type": "object",
+      "properties": {
+        "regions": {
+          "description": "Regions that can be occupied.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Name"
+          }
+        },
+        "tiers": {
+          "description": "Tiers, innermost first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Name"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tiers",
+        "regions"
+      ]
+    }
+  }
+}

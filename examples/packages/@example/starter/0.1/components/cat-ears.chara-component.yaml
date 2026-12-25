@@ -1,0 +1,23 @@
+id: cat-ears
+rig: "@charasprite/base/humanoid"
+kind: head_feature
+areas:
+  1: {name: outline,   color: "#2E1A16"}
+  2: {name: fur,       color: "#7E4C2C"}
+  3: {name: highlight, color: "#A86F40"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/round"]
+      parts:
+        - layer: feature_front
+          art:
+            stand:
+              Down: {name: stand/down, at: [[14, 1]]}
+              Up: Hidden
+              Right: {name: stand/right, at: [[19, 1]]}
+        - layer: feature_back
+          art:
+            stand:
+              Down: Hidden
+              Up: {name: stand/up, at: [[14, 1]]}
+              Right: Hidden

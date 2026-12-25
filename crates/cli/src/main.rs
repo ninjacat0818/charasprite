@@ -3,32 +3,34 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
 };
 
 use charasprite::{
-    Character, Library, PackageData, compat,
-    format::{self, DataId, Direction, Display, Light},
+    Character, PackageData, Project, compat,
+    format::{DataId, Direction, Display, Shadow},
     image::{RgbaImage, imageops},
 };
 
 const USAGE: &str = "\
-使い方:
-  charasprite-cli check  <character.ron>
-  charasprite-cli render <character.ron> <output.png> [オプション]
-  charasprite-cli sheet  <character.ron> <output.png> [オプション]
-  charasprite-cli compat <公開済みのパッケージ> <新しいパッケージ>
+Usage:
+  charasprite-cli check  <file>
+  charasprite-cli render <file> <output.png> [options]
+  charasprite-cli sheet  <file> <output.png> [options]
+  charasprite-cli compat <folder of the published version> <folder of the new version>
 
-キャラクターの隣の packages/ から素材を読みます。
-render は1コマ、sheet は1つのポーズの全コマ(行が向き、列がフレーム)を書き出します。
+<file> is <name.chara-look.yaml> or <name.chara.yaml>. For a character, check checks all of its looks,
+and render and sheet draw its default look.
+The file must be in the folder of a project, which has charasprite.yaml and packages/.
+render writes one frame, and sheet writes every frame of one pose (rows are directions, columns are frames).
 
-オプション:
-  --view <ID>          ビュー。1つしかなければ省略できる('@charasprite/base/humanoid-quarter')
-  --pose <名前>        ポーズ(省略時は既定のポーズ)
-  --direction <向き>   Down、Up、Left、Right など(render だけ。省略時は最初の向き)
-  --time <ミリ秒>      経過時間(render だけ)
-  --crop <名前>        ビューの crops で切り抜く
-  --light <x,y,z,段>   光の来る方向と、落ち影の段数(例: -1,-1,2,1)";
+Options:
+  --view <ID>              View. Can be omitted if there is only one ('@charasprite/base/humanoid-quarter-48-48')
+  --pose <name>            Pose (default: the default pose)
+  --direction <direction>  Down, Up, Left, Right and so on (render only; default: the first direction)
+  --time <ms>              Elapsed time (render only)
+  --crop <name>            Crop with the view's crops
+  --shadow <shadow>        Drawn (default), Off, or x,y,z,depth to compute shadows from a light
+                           (example: -1,-1,2,1)";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -58,17 +60,58 @@ fn run(args: &[String]) -> Result<()> {
     }
 }
 
-fn load(path: &Path) -> Result<Character> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let def = format::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let library = Library::load(path.with_file_name("packages"))?;
+const CHARACTER: &str = ".chara.yaml";
+const LOOK: &str = ".chara-look.yaml";
+
+/// Reads the project that contains the file.
+fn project(path: &Path) -> Result<Project> {
+    let folder = match path.parent() {
+        Some(folder) if folder != Path::new("") => folder,
+        _ => Path::new("."),
+    };
+    let project = Project::load(folder)?;
+    let library = project.library();
     for problem in library.warnings() {
-        eprintln!("警告: {problem}");
+        eprintln!("warning: {problem}");
     }
     for problem in library.excluded().values().flatten() {
-        eprintln!("除外: {problem}");
+        eprintln!("excluded: {problem}");
     }
-    Character::new(Arc::new(library), def).map_err(|problems| lines(&problems).into())
+    for problem in project.problems() {
+        eprintln!("problem: {problem}");
+    }
+    Ok(project)
+}
+
+/// The looks that the file stands for: itself, or those of the character with the default one first.
+fn looks(project: &Project, path: &Path) -> Result<Vec<String>> {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let unreadable = || format!("{}: does not exist or cannot be read", path.display());
+    if let Some(name) = file.strip_suffix(LOOK) {
+        project.looks().get(name).ok_or_else(unreadable)?;
+        return Ok(vec![name.to_owned()]);
+    }
+    let Some(name) = file.strip_suffix(CHARACTER) else {
+        let path = path.display();
+        return Err(format!("{path}: the name must end with `{CHARACTER}` or `{LOOK}`").into());
+    };
+    let default = &project
+        .characters()
+        .get(name)
+        .ok_or_else(unreadable)?
+        .default;
+    let own = project.looks().iter().filter(|(_, l)| l.character == name);
+    let mut names: Vec<_> = own.map(|(name, _)| name.clone()).collect();
+    names.sort_by_key(|name| name != default);
+    if names.first() != Some(default) {
+        return Err(format!("character `{name}` has no look `{default}`").into());
+    }
+    Ok(names)
+}
+
+fn open(project: &Project, look: &str) -> Result<Character> {
+    let opened = project.open(look).ok_or("the look does not exist")?;
+    opened.map_err(|problems| format!("{look}{LOOK}:\n{}", lines(&problems)).into())
 }
 
 fn lines<T: ToString>(items: &[T]) -> String {
@@ -77,29 +120,53 @@ fn lines<T: ToString>(items: &[T]) -> String {
 }
 
 fn check(path: &Path) -> Result<()> {
-    let character = load(path)?;
-    println!("{}: 骨組みのルールに合っています", path.display());
-    for view in character.library().views_of(&character.def().rig) {
+    let project = project(path)?;
+    let errors = project.library().check_shadows();
+    let mut failed = !project.problems().is_empty();
+    for look in looks(&project, path)? {
+        match open(&project, &look) {
+            Ok(character) => report(&look, &character),
+            Err(error) => {
+                eprintln!("{error}");
+                failed = true;
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(lines(&errors).into());
+    }
+    if failed {
+        return Err("there are problems".into());
+    }
+    Ok(())
+}
+
+fn report(look: &str, character: &Character) {
+    println!("{look}{LOOK}: follows the rules of the rig and the character");
+    for view in character.library().views_of(character.rig()) {
         let report = character.check_view(&view).unwrap_or_default();
         if report.undrawable.is_empty() {
-            println!("{view}: 描けます");
+            println!("{view}: can be drawn");
         } else {
-            println!("{view}: 描けません\n{}", lines(&report.undrawable));
+            println!("{view}: cannot be drawn\n{}", lines(&report.undrawable));
+        }
+        if !report.unshaded.is_empty() {
+            let unshaded = lines(&report.unshaded).replace('\n', ", ");
+            println!("  components without drawn shadows: {unshaded}");
         }
         if !report.omitted.is_empty() {
-            let omitted = lines(&report.omitted).replace('\n', "、");
-            println!("  このビューでは描かない部品: {omitted}");
+            let omitted = lines(&report.omitted).replace('\n', ", ");
+            println!("  components not drawn in this view: {omitted}");
         }
         for fallback in report.fallbacks {
             println!(
-                "  ポーズ `{}` は `{}` で描きます {}",
+                "  pose `{}` is drawn as `{}` {}",
                 fallback.pose,
                 fallback.used,
-                lines(&fallback.causes).replace('\n', "、")
+                lines(&fallback.causes).replace('\n', ", ")
             );
         }
     }
-    Ok(())
 }
 
 #[derive(Default)]
@@ -109,7 +176,7 @@ struct Options {
     direction: Option<Direction>,
     time_ms: u64,
     crop: Option<String>,
-    light: Option<Light>,
+    shadow: Shadow,
 }
 
 fn options(args: &[&str], sheet: bool) -> Result<Options> {
@@ -118,51 +185,57 @@ fn options(args: &[&str], sheet: bool) -> Result<Options> {
     while let Some(name) = args.next() {
         let value = *args
             .next()
-            .ok_or_else(|| format!("{name} の値がありません"))?;
+            .ok_or_else(|| format!("{name} requires a value"))?;
         match *name {
             "--view" => options.view = Some(value.parse()?),
             "--pose" => options.pose = Some(value.to_owned()),
             "--direction" if !sheet => {
                 let found = Direction::ALL.into_iter().find(|d| d.to_string() == value);
                 options.direction =
-                    Some(found.ok_or_else(|| format!("向き `{value}` はありません"))?);
+                    Some(found.ok_or_else(|| format!("direction `{value}` does not exist"))?);
             }
             "--time" if !sheet => options.time_ms = value.parse()?,
             "--crop" => options.crop = Some(value.to_owned()),
-            "--light" => {
-                let parts: Vec<i32> = value
-                    .split(',')
-                    .map(|v| v.trim().parse())
-                    .collect::<std::result::Result<_, _>>()?;
-                let [x, y, z, steps] = parts[..] else {
-                    return Err("--light は x,y,z,段 の形で書きます".into());
-                };
-                options.light = Some(Light {
-                    direction: (x, y, z),
-                    shadow_steps: steps.try_into()?,
-                });
-            }
-            _ => return Err(format!("オプション {name} は使えません\n\n{USAGE}").into()),
+            "--shadow" => options.shadow = shadow(value)?,
+            _ => return Err(format!("unknown option {name}\n\n{USAGE}").into()),
         }
     }
     Ok(options)
 }
 
+fn shadow(value: &str) -> Result<Shadow> {
+    match value {
+        "Drawn" => return Ok(Shadow::Drawn),
+        "Off" => return Ok(Shadow::Off),
+        _ => {}
+    }
+    let parts: std::result::Result<Vec<i32>, _> =
+        value.split(',').map(|v| v.trim().parse()).collect();
+    match parts.as_deref() {
+        Ok([x, y, z, depth]) if *depth >= 0 => Ok(Shadow::Computed {
+            light: (*x, *y, *z),
+            depth: depth.unsigned_abs(),
+        }),
+        _ => Err("--shadow must be Drawn, Off or x,y,z,depth".into()),
+    }
+}
+
 fn render(path: &Path, output: &Path, args: &[&str], sheet: bool) -> Result<()> {
     let options = options(args, sheet)?;
-    let character = load(path)?;
+    let project = project(path)?;
+    let character = open(&project, &looks(&project, path)?[0])?;
     let library = character.library();
-    let rig_id = &character.def().rig;
+    let rig_id = character.rig();
     let view_id = match options.view {
-        Some(view) => view,
+        Some(view) => character.resolve(&view),
         None => match &library.views_of(rig_id)[..] {
             [view] => view.clone(),
-            [] => return Err("この骨組みのビューがありません".into()),
-            views => return Err(format!("--view で選んでください\n{}", lines(views)).into()),
+            [] => return Err("this rig has no view".into()),
+            views => return Err(format!("choose one with --view\n{}", lines(views)).into()),
         },
     };
-    let view = library.view(&view_id).ok_or("ビューがありません")?;
-    let rig = library.rig(rig_id).ok_or("骨組みがありません")?;
+    let view = library.view(&view_id).ok_or("the view does not exist")?;
+    let rig = library.rig(rig_id).ok_or("the rig does not exist")?;
     let pose = options.pose.unwrap_or_else(|| rig.default_pose.clone());
     let directions: Vec<_> = if sheet {
         view.directions.keys().copied().collect()
@@ -175,10 +248,10 @@ fn render(path: &Path, output: &Path, args: &[&str], sheet: bool) -> Result<()> 
         pose,
         direction: directions[0],
         time_ms: options.time_ms,
-        light: options.light,
+        shadow: options.shadow,
     };
-    // 切り抜く位置は向きで変わるが、大きさはどれも同じ
-    let areas = match &options.crop {
+    // The position of a crop depends on the direction, but its size is always the same
+    let bounds = match &options.crop {
         Some(name) => directions
             .iter()
             .map(|direction| {
@@ -187,24 +260,26 @@ fn render(path: &Path, output: &Path, args: &[&str], sheet: bool) -> Result<()> 
             })
             .collect::<std::result::Result<Vec<_>, _>>()?,
         None => {
-            let area = character.area(&view_id, &[&display.pose], &directions)?;
-            vec![area; directions.len()]
+            let bound = character.bounds(&view_id, &[&display.pose], &directions)?;
+            vec![bound; directions.len()]
         }
     };
-    let (width, height) = areas[0].size();
+    let (width, height) = bounds[0].size();
     display.direction = directions[0];
-    let first = character.render(&display, Some(areas[0]))?;
+    let first = character.render(&display, Some(bounds[0]))?;
     let def = &view.poses[&first.pose];
     let columns = if sheet { def.frames } else { 1 };
     let mut image = RgbaImage::new(width * columns, height * directions.len() as u32);
     let mut shadow = image.clone();
-    for (row, (direction, area)) in directions.iter().zip(&areas).enumerate() {
+    for (row, (direction, bound)) in directions.iter().zip(&bounds).enumerate() {
         for column in 0..columns {
             display.direction = *direction;
             if sheet {
                 display.time_ms = u64::from(column) * u64::from(def.frame_ms.unwrap_or(0));
             }
-            let cell = character.render(&display, Some(*area))?;
+            let cell = character.render(&display, Some(*bound))?;
+            // Columns are in the order of the frames, not of the playback
+            let column = if sheet { cell.frame } else { 0 };
             let (x, y) = (i64::from(column * width), row as i64 * i64::from(height));
             imageops::replace(&mut image, &cell.image, x, y);
             imageops::replace(&mut shadow, &cell.shadow, x, y);
@@ -214,23 +289,23 @@ fn render(path: &Path, output: &Path, args: &[&str], sheet: bool) -> Result<()> 
     let credits: Vec<_> = character.credits(&view_id)?;
     fs::write(output.with_file_name("credits.txt"), lines(&credits))?;
     println!(
-        "{}: ポーズ {}、1コマ {width}x{height}",
+        "{}: pose {}, frame size {width}x{height}",
         output.display(),
         first.pose
     );
     for (row, direction) in directions.iter().enumerate() {
         let ground = view
             .ground(&first.pose)
-            .map(|(x, y)| (x - areas[row].min.0, y - areas[row].min.1));
+            .map(|(x, y)| (x - bounds[row].min.0, y - bounds[row].min.1));
         match ground {
-            Some((x, y)) => println!("  {}行目: {direction}、足元 ({x}, {y})", row + 1),
-            None => println!("  {}行目: {direction}", row + 1),
+            Some((x, y)) => println!("  row {}: {direction}, ground ({x}, {y})", row + 1),
+            None => println!("  row {}: {direction}", row + 1),
         }
     }
     if first.ground.is_some() {
         let shadow_path = output.with_extension("shadow.png");
         shadow.save(&shadow_path)?;
-        println!("{}: 接地影", shadow_path.display());
+        println!("{}: ground shadow", shadow_path.display());
     }
     Ok(())
 }
@@ -241,9 +316,13 @@ fn compare(old: &Path, new: &Path) -> Result<()> {
     };
     let breaking = compat::package(&read(old)?, &read(new)?);
     if breaking.is_empty() {
-        println!("互換です");
+        println!("the version bump fits the changes");
         Ok(())
     } else {
-        Err(format!("破壊的な変更があります\n{}", lines(&breaking)).into())
+        Err(format!(
+            "cannot be published with this version bump\n{}",
+            lines(&breaking)
+        )
+        .into())
     }
 }

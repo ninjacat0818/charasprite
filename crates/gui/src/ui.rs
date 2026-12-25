@@ -1,23 +1,26 @@
-//! bevyの画面。操作のたびに [`Wardrobe`] から中身を作り直す。
+//! The Bevy UI. Rebuilds its contents from [`Wardrobe`] after every operation.
 
 use std::time::Duration;
 
 use bevy::{
     asset::RenderAssetUsages,
+    input::keyboard::{Key, KeyboardInput},
+    input_focus::{AutoFocus, FocusedInput},
     picking::hover::Hovered,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    text::{EditableText, TextCursorStyle},
     ui::{InteractionDisabled, Pressed},
-    ui_widgets::{Activate, Button, ScrollArea},
+    ui_widgets::{Activate, Button, ScrollArea, SelectAllOnFocus, TextInput},
     window::WindowResolution,
     winit::{UpdateMode, WinitSettings},
 };
 use charasprite::{
-    format::{DataId, Direction},
+    format::{self, DataId, Direction, Shadow},
     image::RgbaImage,
 };
 
-use crate::wardrobe::{ColorTarget, Place, Preview, Wardrobe};
+use crate::wardrobe::{ColorTarget, Place, Preview, SHADOWS, Wardrobe};
 
 const FONTS: &str = "'Yu Gothic UI', Meiryo, 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif";
 const BACKGROUND: Color = Color::srgb(0.11, 0.12, 0.14);
@@ -33,33 +36,46 @@ const DIM: Color = Color::srgb(0.62, 0.65, 0.70);
 #[derive(Resource)]
 struct State(Wardrobe);
 
-/// ボタンを押したときにすること。
+/// What a button does.
 #[derive(Component, Clone)]
 enum Action {
-    Character(usize),
+    Look(usize),
     Slot(Place),
     Component(DataId),
-    Color(ColorTarget, DataId),
+    Color(ColorTarget, format::Color),
     View(DataId),
     Pose(String),
     Direction(Direction),
-    Light,
+    Shadow(Shadow),
     Reset,
+    Save,
+    /// Starts typing the name of a new look.
+    Name,
+    SaveAsNew,
+    CancelName,
 }
 
-/// 中身を作り直す区画。
+/// Where the name of a new look is typed.
+#[derive(Component)]
+struct NameField;
+
+/// Added to [`NameField`] when Enter is pressed.
+#[derive(Component)]
+struct Entered;
+
+/// A section whose contents are rebuilt.
 #[derive(Component, Clone, Copy)]
 enum Panel {
-    /// キャラクターとスロット。
+    /// Looks and slots.
     Tree,
-    /// 向きやポーズ。
+    /// Directions, poses and so on.
     View,
-    /// 部品と色。
+    /// Components and colors.
     Parts,
     Message,
 }
 
-/// キャラクターを表示するところ。
+/// Where the character is shown.
 #[derive(Component)]
 struct Stage;
 
@@ -72,7 +88,7 @@ struct StageError;
 #[derive(Component)]
 struct Selected;
 
-/// 表示中の絵。
+/// The art being shown.
 #[derive(Resource, Default)]
 struct Shown {
     preview: Option<Preview>,
@@ -89,7 +105,7 @@ pub fn app(wardrobe: Wardrobe) -> App {
         primary_window: Some(window),
         ..default()
     };
-    // アニメーションに足りるだけ更新する
+    // Update just often enough for the animation
     let frame = UpdateMode::reactive(Duration::from_millis(33));
     let mut app = App::new();
     app.add_plugins(
@@ -105,6 +121,9 @@ pub fn app(wardrobe: Wardrobe) -> App {
     .insert_resource(State(wardrobe))
     .init_resource::<Shown>()
     .add_observer(act)
+    .add_observer(finish_name)
+    // After the keys pressed before Enter in the same frame are applied to the text
+    .add_systems(Last, save_entered)
     .add_systems(Startup, setup)
     .add_systems(
         Update,
@@ -138,7 +157,7 @@ fn setup(mut commands: Commands) {
     };
     commands.spawn((
         Node {
-            // 割合で指定すると、中身に合わせて窓より大きくなる
+            // With percentages, it would grow with its contents beyond the window
             width: vw(100),
             height: vh(100),
             ..default()
@@ -275,7 +294,7 @@ impl<'a> Choice<'a> {
     }
 }
 
-/// 横に並べ、入りきらなければ折り返す。
+/// Arranges horizontally, wrapping when there is not enough room.
 fn line(parent: &mut Parent, fill: impl FnOnce(&mut Parent)) {
     parent
         .spawn(Node {
@@ -306,18 +325,41 @@ fn fill_panels(mut commands: Commands, state: Res<State>, panels: Query<(Entity,
 }
 
 fn tree(parent: &mut Parent, wardrobe: &Wardrobe) {
-    heading(parent, "キャラクター");
-    for (index, (name, selected)) in wardrobe.names().enumerate() {
-        Choice::new(name, selected).spawn(parent, Action::Character(index));
-    }
-    if wardrobe.is_changed() {
-        Choice::new("変更を元に戻す", false).spawn(parent, Action::Reset);
-    }
-    heading(parent, "スロット");
-    for row in wardrobe.rows() {
-        let worn = row.worn.join("、");
+    heading(parent, "Looks");
+    for (index, (name, changed)) in wardrobe.names().enumerate() {
         let choice = Choice {
-            note: if worn.is_empty() { "なし" } else { &worn },
+            note: if changed { "not saved" } else { "" },
+            ..Choice::new(name, index == wardrobe.current())
+        };
+        choice.spawn(parent, Action::Look(index));
+    }
+    heading(parent, "File");
+    if let Some(name) = &wardrobe.naming {
+        name_field(parent, name);
+        line(parent, |parent| {
+            Choice::new("Save", false).spawn(parent, Action::SaveAsNew);
+            Choice::new("Cancel", false).spawn(parent, Action::CancelName);
+        });
+    } else {
+        if wardrobe.is_changed() {
+            let save = Choice {
+                note: if wardrobe.loses_comments() {
+                    "removes the comments in the file"
+                } else {
+                    ""
+                },
+                ..Choice::new("Save", false)
+            };
+            save.spawn(parent, Action::Save);
+            Choice::new("Reset changes", false).spawn(parent, Action::Reset);
+        }
+        Choice::new("Save as a new look...", false).spawn(parent, Action::Name);
+    }
+    heading(parent, "Slots");
+    for row in wardrobe.rows() {
+        let worn = row.worn.join(", ");
+        let choice = Choice {
+            note: if worn.is_empty() { "empty" } else { &worn },
             indent: row.depth,
             ..Choice::new(&row.place.slot, wardrobe.selected() == Some(&row.place))
         };
@@ -325,19 +367,50 @@ fn tree(parent: &mut Parent, wardrobe: &Wardrobe) {
     }
 }
 
+fn name_field(parent: &mut Parent, name: &str) {
+    parent.spawn((
+        NameField,
+        TextInput,
+        EditableText::new(name),
+        AutoFocus,
+        SelectAllOnFocus,
+        TextCursorStyle {
+            color: TEXT,
+            selection_color: SELECTED,
+            ..default()
+        },
+        TextFont {
+            font: FontSource::families(FONTS),
+            font_size: FontSize::Px(15.0),
+            ..default()
+        },
+        TextColor(TEXT),
+        Node {
+            width: percent(100),
+            flex_shrink: 0.0,
+            padding: UiRect::axes(px(8), px(5)),
+            border: px(1).all(),
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        },
+        BorderColor::all(DIM),
+        BackgroundColor(BACKGROUND),
+    ));
+}
+
 fn view(parent: &mut Parent, wardrobe: &Wardrobe) {
     line(parent, |parent| {
         for direction in wardrobe.directions() {
-            let label = direction_name(direction);
-            Choice::new(label, direction == wardrobe.direction())
+            let label = direction.to_string();
+            Choice::new(&label, direction == wardrobe.direction())
                 .spawn(parent, Action::Direction(direction));
         }
-        let label = if wardrobe.light {
-            "光 あり"
-        } else {
-            "光 なし"
-        };
-        Choice::new(label, wardrobe.light).spawn(parent, Action::Light);
+    });
+    line(parent, |parent| {
+        for (name, shadow) in SHADOWS {
+            Choice::new(&format!("Shadow: {name}"), wardrobe.shadow == shadow)
+                .spawn(parent, Action::Shadow(shadow));
+        }
     });
     line(parent, |parent| {
         for pose in wardrobe.poses() {
@@ -355,22 +428,9 @@ fn view(parent: &mut Parent, wardrobe: &Wardrobe) {
     }
 }
 
-fn direction_name(direction: Direction) -> &'static str {
-    match direction {
-        Direction::Down => "正面",
-        Direction::DownLeft => "左前",
-        Direction::Left => "左",
-        Direction::UpLeft => "左後ろ",
-        Direction::Up => "背面",
-        Direction::UpRight => "右後ろ",
-        Direction::Right => "右",
-        Direction::DownRight => "右前",
-    }
-}
-
 fn parts(parent: &mut Parent, wardrobe: &Wardrobe) {
     if let Some(place) = wardrobe.selected() {
-        heading(parent, &format!("部品: {}", place.slot));
+        heading(parent, &format!("Components: {}", place.slot));
     }
     for candidate in wardrobe.candidates() {
         let choice = Choice {
@@ -382,7 +442,7 @@ fn parts(parent: &mut Parent, wardrobe: &Wardrobe) {
     }
     let colors = wardrobe.colors();
     if !colors.is_empty() {
-        heading(parent, "色");
+        heading(parent, "Colors");
     }
     for choice in colors {
         parent.spawn((
@@ -398,11 +458,11 @@ fn parts(parent: &mut Parent, wardrobe: &Wardrobe) {
                 let border = if swatch.selected { TEXT } else { PANEL };
                 parent.spawn((
                     Button,
-                    Action::Color(choice.target.clone(), swatch.palette),
+                    Action::Color(choice.target.clone(), swatch.color),
                     Node {
-                        width: px(34),
-                        height: px(26),
-                        border: px(3).all(),
+                        width: px(26),
+                        height: px(22),
+                        border: px(2).all(),
                         border_radius: BorderRadius::all(px(4)),
                         ..default()
                     },
@@ -414,25 +474,67 @@ fn parts(parent: &mut Parent, wardrobe: &Wardrobe) {
     }
 }
 
-fn act(activate: On<Activate>, actions: Query<&Action>, mut state: ResMut<State>) {
+fn act(
+    activate: On<Activate>,
+    actions: Query<&Action>,
+    names: Query<&EditableText, With<NameField>>,
+    mut state: ResMut<State>,
+) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
     };
     let wardrobe = &mut state.0;
+    // The field is rebuilt after every operation
+    if let Ok(name) = names.single() {
+        wardrobe.naming = Some(name.value().to_string());
+    }
     match action.clone() {
-        Action::Character(index) => wardrobe.choose(index),
+        Action::Look(index) => wardrobe.choose(index),
         Action::Slot(place) => wardrobe.select(place),
         Action::Component(component) => wardrobe.toggle(&component),
-        Action::Color(target, palette) => wardrobe.set_color(&target, palette),
+        Action::Color(target, color) => wardrobe.set_color(&target, color),
         Action::View(view) => wardrobe.set_view(view),
         Action::Pose(pose) => wardrobe.set_pose(pose),
         Action::Direction(direction) => wardrobe.set_direction(direction),
-        Action::Light => wardrobe.light = !wardrobe.light,
+        Action::Shadow(shadow) => wardrobe.shadow = shadow,
         Action::Reset => wardrobe.reset(),
+        Action::Save => wardrobe.save(),
+        Action::Name => wardrobe.start_naming(),
+        Action::SaveAsNew => wardrobe.save_as_new(),
+        Action::CancelName => wardrobe.cancel_naming(),
     }
 }
 
-/// キャラクターを描き直す。
+/// Enter saves the look with the typed name, and Escape cancels.
+fn finish_name(
+    key: On<FocusedInput<KeyboardInput>>,
+    mut commands: Commands,
+    names: Query<&EditableText, With<NameField>>,
+    mut state: ResMut<State>,
+) {
+    let Ok(name) = names.get(key.focused_entity) else {
+        return;
+    };
+    // While an IME is converting text, the keys belong to it
+    if !key.input.state.is_pressed() || name.is_composing() {
+        return;
+    }
+    match key.input.logical_key {
+        Key::Enter => drop(commands.entity(key.focused_entity).insert(Entered)),
+        Key::Escape => state.0.cancel_naming(),
+        _ => {}
+    }
+}
+
+fn save_entered(names: Query<&EditableText, Added<Entered>>, mut state: ResMut<State>) {
+    if let Ok(name) = names.single() {
+        let wardrobe = &mut state.0;
+        wardrobe.naming = Some(name.value().to_string());
+        wardrobe.save_as_new();
+    }
+}
+
+/// Redraws the character.
 fn draw(
     state: Res<State>,
     mut shown: ResMut<Shown>,
@@ -466,7 +568,7 @@ fn texture(image: RgbaImage) -> Image {
     )
 }
 
-/// 今のコマを、キャンバスが中央に来るように置く。
+/// Places the current frame so that the canvas is centered.
 fn animate(
     time: Res<Time>,
     shown: Res<Shown>,
@@ -485,7 +587,7 @@ fn animate(
     }
     let canvas = Vec2::new(preview.canvas.0 as f32, preview.canvas.1 as f32);
     let origin = Vec2::new(preview.origin.0 as f32, preview.origin.1 as f32);
-    // 画素の大きさが揃うように、画面の画素の整数倍に拡大する。はみ出す絵のために余白を取る
+    // Scale by whole screen pixels to keep pixels even. Leave a margin for art that extends beyond the canvas
     let scale = (stage.size / (canvas * 1.25))
         .min_element()
         .floor()

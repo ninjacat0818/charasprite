@@ -3,7 +3,12 @@ name = "charasprite-format"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# JSON Schemas of the types
+schema = ["dep:schemars"]
+
 [dependencies]
-ron.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
+serde-saphyr.workspace = true
 thiserror.workspace = true

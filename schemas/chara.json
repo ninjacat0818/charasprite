@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite character",
+  "description": "`*.chara.yaml`: what a character can wear.",
+  "type": "object",
+  "properties": {
+    "colors": {
+      "description": "Shared color of the rig → color. The same in every look.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/Color"
+      },
+      "default": {}
+    },
+    "components": {
+      "description": "The components that its looks can use. A package stands for all of its components.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Usable"
+      },
+      "minItems": 1
+    },
+    "default": {
+      "description": "Name of the look to show first.",
+      "type": "string"
+    },
+    "format": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "components",
+    "default"
+  ],
+  "definitions": {
+    "Color": {
+      "description": "`#RRGGBB`",
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$"
+    },
+    "Usable": {
+      "description": "ID of a component, or of a package for all of its components",
+      "type": "string",
+      "pattern": "^@[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?$"
+    }
+  }
+}

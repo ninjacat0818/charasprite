@@ -1,47 +1,46 @@
-//! 1コマの描画。手順は仕様書の「Rendering steps」に対応する。
+//! Rendering of one frame. The steps correspond to "Rendering steps" in the specification.
 
-use std::{collections::HashMap, path::Path};
+use std::collections::HashMap;
 
 use charasprite_format::{
-    ByPose, Color, Cover, DataId, Direction, DirectionDef, Display, Images, Layer, Light, Mask,
-    Offset, Order, Origin, Part, Point, Scope, Shape,
+    AreaIndex, ByPose, Color, Cover, DataId, Direction, DirectionDef, Display, Grid, Mask,
+    MaskShape, Order, Origin, Pictures, Point, Shadow, at_frame,
 };
 use image::{Rgba, RgbaImage};
 
 use crate::{
-    Character, Undrawable,
-    images::{self, limits},
+    Character, Undrawable, limits,
     resolve::{Placed, Scene},
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
-    #[error("ビュー `{0}` がないか、別の骨組みのものです")]
+    #[error("view `{0}` does not exist or belongs to another rig")]
     View(DataId),
-    #[error("ポーズ `{0}` はありません")]
+    #[error("pose `{0}` does not exist")]
     Pose(String),
-    #[error("向き `{0}` はありません")]
+    #[error("direction `{0}` does not exist")]
     Direction(Direction),
-    #[error("切り抜き `{0}` はありません")]
+    #[error("crop `{0}` does not exist")]
     Crop(String),
-    #[error("光の手前の成分は1以上にします")]
+    #[error("the component of the light toward the viewer must be at least 1")]
     Light,
-    #[error("このビューでは描けません: {}", .0.iter().map(|u| u.to_string()).collect::<Vec<_>>().join("、"))]
+    #[error("cannot be drawn in this view: {}", .0.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(", "))]
     Undrawable(Vec<Undrawable>),
-    #[error("{0}")]
-    Image(String),
-    #[error("出力が大きすぎます({0}x{1})")]
+    #[error("cannot use the shadow {0}")]
+    Grid(String),
+    #[error("the output is too large ({0}x{1})")]
     TooLarge(i64, i64),
 }
 
-/// キャンバス上の範囲。`max` は含まない。
+/// A rectangle on the canvas. `max` is exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Area {
+pub struct Bounds {
     pub min: Point,
     pub max: Point,
 }
 
-impl Area {
+impl Bounds {
     pub fn size(&self) -> (u32, u32) {
         let side = |min, max| i32::max(max - min, 0) as u32;
         (side(self.min.0, self.max.0), side(self.min.1, self.max.1))
@@ -64,41 +63,58 @@ impl Area {
     }
 }
 
-/// 描いた1コマ。
+/// One rendered frame.
 #[derive(Debug, Clone)]
 pub struct Rendered {
     pub image: RgbaImage,
-    /// 接地影。`image` と同じ大きさで、下に重ねる。`ground` がなければ透明。
+    /// The ground shadow, the same size as `image`, to be placed under it. Transparent without
+    /// `ground` or with [`Shadow::Off`].
     pub shadow: RgbaImage,
-    /// 画像の中での足元の位置。ビューに `ground` がなければ `None`。
+    /// Position of the feet in the image. `None` if the view has no `ground`.
     pub ground: Option<Point>,
-    /// 実際に使ったポーズ。
+    /// The pose actually used.
     pub pose: String,
     pub frame: u32,
 }
 
-/// 色を替える前後で、パレットの何番目かを覚えておく。
-type Ramp<'a> = &'a [Color];
-
-#[derive(Clone, Copy)]
-struct Pixel<'a> {
-    color: [u8; 4],
-    /// パレットで管理している色なら、パレットと段。
-    ramp: Option<(Ramp<'a>, usize)>,
-    normal: Option<[f32; 3]>,
+/// The color of an area at a depth of shadow.
+///
+/// Each step multiplies red, green and blue by 180, 170 and 190 out of 256, rounded to the nearest.
+pub fn shaded(color: Color, depth: u32) -> Color {
+    let mut color = color.0;
+    // The color stops changing long before this
+    for _ in 0..depth.min(64) {
+        for (channel, factor) in color.iter_mut().zip([180, 170, 190]) {
+            *channel = ((u32::from(*channel) * factor + 128) / 256) as u8;
+        }
+    }
+    Color(color)
 }
 
-struct Sprite<'a> {
+#[derive(Clone, Copy)]
+struct Cell {
+    color: Color,
+    /// Depth of the shadow. In a sprite, it is the one written in `shade`.
+    depth: u32,
+}
+
+struct Sprite {
     owner: usize,
     layer: usize,
     elevation: i32,
-    pixels: HashMap<Point, Pixel<'a>>,
+    pixels: HashMap<Point, Cell>,
+    /// Depth of the shadow that falls on what is behind.
+    cast: HashMap<Point, u32>,
 }
 
 impl Character {
-    /// 1コマを描く。`area` を省略すると、そのポーズと向きの全フレームが入る範囲にする。
-    pub fn render(&self, display: &Display, area: Option<Area>) -> Result<Rendered, RenderError> {
-        if display.light.is_some_and(|light| light.direction.2 < 1) {
+    /// Renders one frame. When `bounds` is omitted, it fits all frames of the pose and direction.
+    pub fn render(
+        &self,
+        display: &Display,
+        bounds: Option<Bounds>,
+    ) -> Result<Rendered, RenderError> {
+        if matches!(display.shadow, Shadow::Computed { light, .. } if light.2 < 1) {
             return Err(RenderError::Light);
         }
         let scene = self.drawable(&display.view)?;
@@ -106,51 +122,48 @@ impl Character {
             .pose(&display.pose)
             .ok_or_else(|| RenderError::Pose(display.pose.clone()))?;
         let frame = scene.view.poses[&pose].frame_at(display.time_ms);
-        let area = match area {
-            Some(area) => area.check()?,
-            None => self.area(&display.view, &[&display.pose], &[display.direction])?,
+        let bounds = match bounds {
+            Some(bounds) => bounds.check()?,
+            None => self.bounds(&display.view, &[&display.pose], &[display.direction])?,
         };
-        let sprites = self.sprites(&scene, &pose, display.direction, frame)?;
-        let (width, height) = area.size();
+        let drawn = display.shadow == Shadow::Drawn;
+        let sprites = self.sprites(&scene, &pose, display.direction, frame, drawn)?;
+        let (width, height) = bounds.size();
         let mut image = RgbaImage::new(width, height);
-        for sprite in &sprites {
-            for (&point, pixel) in &sprite.pixels {
-                let Some(target) = pixel_at(&mut image, area, point) else {
-                    continue;
-                };
-                let color = match &display.light {
-                    Some(light) => shade(&sprites, sprite, point, pixel, light),
-                    None => pixel.color,
-                };
-                blend(target, color);
+        for (point, cell) in flatten(&sprites, display.shadow) {
+            if let Some(target) = pixel_at(&mut image, bounds, point) {
+                let Color([r, g, b]) = shaded(cell.color, cell.depth);
+                *target = Rgba([r, g, b, 255]);
             }
         }
         let ground = scene.view.ground(&pose);
         let mut shadow = RgbaImage::new(width, height);
-        for point in ground_shadow(&sprites, ground) {
-            if let Some(target) = pixel_at(&mut shadow, area, point) {
-                *target = Rgba([0, 0, 0, 96]);
+        if display.shadow != Shadow::Off {
+            for point in ground_shadow(&sprites, ground) {
+                if let Some(target) = pixel_at(&mut shadow, bounds, point) {
+                    *target = Rgba([0, 0, 0, 96]);
+                }
             }
         }
         Ok(Rendered {
             image,
             shadow,
-            ground: ground.map(|(x, y)| (x - area.min.0, y - area.min.1)),
+            ground: ground.map(|(x, y)| (x - bounds.min.0, y - bounds.min.1)),
             pose,
             frame,
         })
     }
 
-    /// 指定したポーズと向きの全フレームが入る、最小の範囲。
-    pub fn area(
+    /// The smallest rectangle that fits all frames of the given pose and direction.
+    pub fn bounds(
         &self,
         view: &DataId,
         poses: &[&str],
         directions: &[Direction],
-    ) -> Result<Area, RenderError> {
+    ) -> Result<Bounds, RenderError> {
         let scene = self.drawable(view)?;
         let (width, height) = scene.view.canvas;
-        let mut area = Area {
+        let mut bounds = Bounds {
             min: (0, 0),
             max: (width as i32, height as i32),
         };
@@ -160,20 +173,20 @@ impl Character {
                 .ok_or_else(|| RenderError::Pose((*pose).to_owned()))?;
             for direction in directions {
                 for frame in 0..scene.view.poses[&pose].frames {
-                    let sprites = self.sprites(&scene, &pose, *direction, frame)?;
+                    let sprites = self.sprites(&scene, &pose, *direction, frame, false)?;
                     let points = sprites.iter().flat_map(|s| s.pixels.keys().copied());
-                    points.for_each(|point| area.include(point));
+                    points.for_each(|point| bounds.include(point));
                     ground_shadow(&sprites, scene.view.ground(&pose))
-                        .for_each(|point| area.include(point));
+                        .for_each(|point| bounds.include(point));
                 }
             }
         }
-        area.check()
+        bounds.check()
     }
 
-    /// ビューの `crops` にある範囲。[`Character::render`] に渡して切り抜く。
-    /// コマごとに揺れないよう、`time_ms` によらず、最初のフレームの位置で決める。
-    pub fn crop(&self, display: &Display, name: &str) -> Result<Area, RenderError> {
+    /// The rectangle in the view's `crops`. Pass it to [`Character::render`] to crop.
+    /// To avoid shaking between frames, it uses the position of the first frame regardless of `time_ms`.
+    pub fn crop(&self, display: &Display, name: &str) -> Result<Bounds, RenderError> {
         let scene = self.drawable(&display.view)?;
         let view = scene.view;
         let crop = view
@@ -193,11 +206,11 @@ impl Character {
             Origin::Canvas => ((0, 0), (0, 0)),
             Origin::Neck => {
                 let shot = Shot {
-                    character: self,
                     scene: &scene,
                     pose: &pose,
                     direction,
                     frame: 0,
+                    drawn: false,
                 };
                 let mut placed = scene.placed.iter();
                 let head = placed.position(|p| scene.rig.head.as_ref() == Some(&p.component.kind));
@@ -211,7 +224,7 @@ impl Character {
             x = view.canvas.0 as i32 - x - width;
         }
         let min = (x + offset.0, base.1 + crop.at.1 + offset.1);
-        Area {
+        Bounds {
             min,
             max: (min.0 + width, min.1 + height),
         }
@@ -224,14 +237,16 @@ impl Character {
             .map_err(RenderError::Undrawable)
     }
 
-    /// 奥から手前の順に並べた、マスクと色替えを済ませた絵。
+    /// Art with colors and masks applied, ordered from back to front.
+    /// The shadows in the art are read only if `drawn`.
     fn sprites<'a>(
         &'a self,
         scene: &Scene<'a>,
         pose: &str,
         direction: Direction,
         frame: u32,
-    ) -> Result<Vec<Sprite<'a>>, RenderError> {
+        drawn: bool,
+    ) -> Result<Vec<Sprite>, RenderError> {
         let view = scene.view;
         let layers = match view.direction(pose, direction) {
             Some(DirectionDef::Layers(layers)) => layers,
@@ -242,11 +257,11 @@ impl Character {
             None => return Err(RenderError::Direction(direction)),
         };
         let shot = Shot {
-            character: self,
             scene,
             pose,
             direction,
             frame,
+            drawn,
         };
         let offsets = shot.offsets();
         let mut found = Vec::new();
@@ -270,30 +285,39 @@ impl Character {
                     continue;
                 }
                 match applied.cover.mask.shape() {
-                    Shape::Full => hidden = true,
-                    Shape::Images(images) => {
-                        let owner = &scene.placed[applied.owner];
-                        erase.push(shot.draw(images, owner.dir, offsets[applied.owner], None)?);
+                    MaskShape::Full => hidden = true,
+                    MaskShape::Grid(pictures) => {
+                        erase.extend(shot.view(
+                            pictures,
+                            &scene.placed[applied.owner],
+                            offsets[applied.owner],
+                        )?);
                     }
                 }
             }
             if hidden {
                 continue;
             }
-            let ramps = self.ramps(placed);
+            let colors = self.colors(placed);
             for (order, part) in parts.iter().enumerate() {
                 let Some(layer) = layers.iter().position(|l| l.name == part.layer) else {
                     continue;
                 };
-                let mut sprite =
-                    shot.sprite(index, part, layer, &layers[layer], &offsets, &ramps)?;
-                for mask in &erase {
-                    sprite.pixels.retain(|point, _| !mask.contains_key(point));
-                }
+                let Some(shown) = shot.view(&part.art, placed, offsets[index])? else {
+                    continue;
+                };
+                let kept = |point: &Point| !erase.iter().any(|mask| mask.contains(*point));
+                let sprite = Sprite {
+                    owner: index,
+                    layer,
+                    elevation: part.elevation.unwrap_or(layers[layer].elevation),
+                    pixels: shown.pixels(&colors).filter(|(p, _)| kept(p)).collect(),
+                    cast: shown.cast().filter(|(p, _)| kept(p)).collect(),
+                };
                 found.push((order, sprite));
             }
         }
-        // `Reversed` でも、同じ部品の画像は書いた順のままにする
+        // Even with `Reversed`, art of the same component stays in the order written
         found.sort_by_key(|(order, sprite)| {
             let tree = sprite.owner as i64;
             let tree = match layers[sprite.layer].order {
@@ -305,45 +329,30 @@ impl Character {
         Ok(found.into_iter().map(|(_, sprite)| sprite).collect())
     }
 
-    /// 絵を描いた色 → 替えた後のパレットと段。
-    fn ramps<'a>(&'a self, placed: &Placed<'a>) -> HashMap<[u8; 3], (Ramp<'a>, usize)> {
-        let library = self.library();
-        let rig = library.rig(&placed.component.rig);
-        let mut ramps = HashMap::new();
-        for (name, slot) in &placed.component.colors {
-            let scope = rig.and_then(|rig| Some(rig.color_groups.get(&slot.group)?.scope));
-            let chosen = match scope {
-                Some(Scope::Character) => self.def().colors.get(&slot.group),
-                _ => placed.node.colors.get(name),
-            };
-            let palette = |id| library.palette(id).map(|p| p.colors.as_slice());
-            if let Some(base) = palette(&slot.base)
-                && let Some(new) = palette(chosen.unwrap_or(&slot.base))
-            {
-                for (step, color) in base.iter().enumerate() {
-                    ramps.insert(color.0, (new, step));
-                }
-            }
-        }
-        ramps
+    fn colors(&self, placed: &Placed) -> HashMap<AreaIndex, Color> {
+        let areas = placed.component.areas.iter();
+        areas
+            .filter_map(|(index, area)| Some((*index, self.area_color(placed.node, area)?)))
+            .collect()
     }
 }
 
-/// ある部品にかかる `covers`。
+/// The `covers` that apply to a component.
 struct Applied<'a> {
     owner: usize,
-    /// `target` の種類に合った部品。調べている部品自身か、その祖先。
+    /// The component that matches the kind of `target`: the one being checked or its ancestor.
     target: usize,
     cover: &'a Cover,
 }
 
-/// 描くコマ。
+/// What to draw.
 struct Shot<'s, 'a> {
-    character: &'a Character,
     scene: &'s Scene<'a>,
     pose: &'s str,
     direction: Direction,
     frame: u32,
+    /// Whether to read the shadows in the art.
+    drawn: bool,
 }
 
 impl<'a> Shot<'_, 'a> {
@@ -351,7 +360,7 @@ impl<'a> Shot<'_, 'a> {
         let placed = &self.scene.placed;
         let mut found = Vec::new();
         for (owner, coverer) in placed.iter().enumerate() {
-            // 自分自身と、自分の子は対象にしない
+            // A component does not affect itself or its children
             if self.scene.contains(owner, index) {
                 continue;
             }
@@ -373,7 +382,7 @@ impl<'a> Shot<'_, 'a> {
         found
     }
 
-    /// 着るもの同士では、内側のものだけを対象にする。
+    /// Between wearable components, only inner ones are affected.
     fn reaches(&self, owner: usize, target: usize) -> bool {
         let (a, b) = (&self.scene.placed[owner], &self.scene.placed[target]);
         match (a.tier, b.tier) {
@@ -385,7 +394,7 @@ impl<'a> Shot<'_, 'a> {
         }
     }
 
-    /// ポーズと向きに合う値と、左右反転するか、使ったポーズを返す。
+    /// Returns the value for the pose and direction, whether to flip it horizontally, and the pose used.
     fn pick<'m, T>(&self, poses: &'m ByPose<T>) -> Option<(&'m T, bool, bool)> {
         let default = self.scene.rig.default_pose.as_str();
         let (pose, map) = [self.pose, default]
@@ -401,7 +410,7 @@ impl<'a> Shot<'_, 'a> {
         }
     }
 
-    /// 部品ごとの、親から積み上げたずれ。
+    /// Offset of each component, accumulated from its parents.
     fn offsets(&self) -> Vec<Point> {
         let mut offsets: Vec<Point> = Vec::with_capacity(self.scene.placed.len());
         for placed in &self.scene.placed {
@@ -413,157 +422,152 @@ impl<'a> Shot<'_, 'a> {
             let (x, y) = own.and_then(|poses| self.pick(poses)).map_or(
                 (0, 0),
                 |(offset, mirrored, same_pose)| {
-                    let frame = if same_pose { self.frame as usize } else { 0 };
-                    let (x, y) = match offset {
-                        Offset::Fixed(x, y) => (*x, *y),
-                        Offset::Frames(points) => points.get(frame).copied().unwrap_or_default(),
-                    };
+                    let frame = if same_pose { self.frame } else { 0 };
+                    let (x, y) = at_frame(offset, frame).copied().unwrap_or_default();
                     (if mirrored { -x } else { x }, y)
                 },
             );
-            // 親は必ず先に並んでいる
+            // Parents always come first
             let (px, py) = offsets[parent];
             offsets.push((px + x, py + y));
         }
         offsets
     }
 
-    fn sprite(
+    /// The drawing to show, or `None` if nothing is drawn.
+    fn view(
         &self,
-        owner: usize,
-        part: &Part,
-        layer: usize,
-        def: &Layer,
-        offsets: &[Point],
-        ramps: &HashMap<[u8; 3], (Ramp<'a>, usize)>,
-    ) -> Result<Sprite<'a>, RenderError> {
-        let dir = self.scene.placed[owner].dir;
-        Ok(Sprite {
-            owner,
-            layer,
-            elevation: part.elevation.unwrap_or(def.elevation),
-            pixels: self.draw(&part.images, dir, offsets[owner], Some(ramps))?,
+        pictures: &Pictures,
+        owner: &Placed<'a>,
+        offset: Point,
+    ) -> Result<Option<Shown<'a>>, RenderError> {
+        let found = self
+            .pick(pictures)
+            .and_then(|(picture, mirrored, same_pose)| {
+                let frames = picture.frames()?;
+                let drawings = owner.drawings.get(&frames.name)?;
+                let index = if same_pose { self.frame } else { 0 };
+                let (number, at) = frames.at_frame(index, drawings.len())?;
+                let name = format!("{}/{number}", frames.name);
+                Some((name, drawings.get(number)?, at, mirrored))
+            });
+        let Some((name, drawing, at, mirrored)) = found else {
+            return Ok(None);
+        };
+        let (mut shade, mut cast) = (None, None);
+        if self.drawn {
+            let id = owner.extra.unwrap_or(&owner.node.component);
+            let error = |content: &str, e| {
+                RenderError::Grid(format!("`{name}.{content}.txt` of `{id}`: {e}"))
+            };
+            shade = drawing.shade().map_err(|e| error("shade", e))?;
+            cast = drawing.cast().map_err(|e| error("cast", e))?;
+        }
+        Ok(Some(Shown {
+            pixels: &drawing.pixels,
+            shade,
+            cast,
+            at,
+            mirror: mirrored.then_some(self.scene.view.canvas.0 as i32),
+            offset,
+        }))
+    }
+}
+
+/// A drawing placed on the canvas.
+struct Shown<'a> {
+    pixels: &'a Grid,
+    shade: Option<&'a Grid>,
+    cast: Option<&'a Grid>,
+    at: Point,
+    /// Width of the canvas, if the drawing is flipped horizontally.
+    mirror: Option<i32>,
+    offset: Point,
+}
+
+impl Shown<'_> {
+    /// Position on the canvas of a position in the grids.
+    fn place(&self, (x, y): Point) -> Point {
+        let x = self.at.0 + x;
+        let x = self.mirror.map_or(x, |width| width - 1 - x);
+        (x + self.offset.0, self.at.1 + y + self.offset.1)
+    }
+
+    /// Whether there is a pixel at a position on the canvas.
+    fn contains(&self, (x, y): Point) -> bool {
+        let x = x - self.offset.0;
+        let x = self.mirror.map_or(x, |width| width - 1 - x);
+        let point = (x - self.at.0, y - self.offset.1 - self.at.1);
+        self.pixels.get(point).is_some()
+    }
+
+    fn pixels(&self, colors: &HashMap<AreaIndex, Color>) -> impl Iterator<Item = (Point, Cell)> {
+        self.pixels.cells().filter_map(|(point, cell)| {
+            let color = *colors.get(&AreaIndex::new(cell)?)?;
+            let shade = self.shade.and_then(|shade| shade.get(point));
+            let depth = shade.map_or(0, depth);
+            Some((self.place(point), Cell { color, depth }))
         })
     }
 
-    /// 透明でない画素を、キャンバス上の位置に並べる。
-    fn draw(
-        &self,
-        images: &Images,
-        dir: &Path,
-        offset: Point,
-        ramps: Option<&HashMap<[u8; 3], (Ramp<'a>, usize)>>,
-    ) -> Result<HashMap<Point, Pixel<'a>>, RenderError> {
-        let mut pixels = HashMap::new();
-        let Some((picture, mirrored, same_pose)) = self.pick(images) else {
-            return Ok(pixels);
-        };
-        let canvas = self.scene.view.canvas;
-        let frame = if same_pose { self.frame } else { 0 };
-        let cache = &self.character.library().images;
-        let Some(cell) =
-            images::cell(cache, dir, canvas, picture, frame).map_err(RenderError::Image)?
-        else {
-            return Ok(pixels);
-        };
-        for y in 0..cell.size.1 {
-            for x in 0..cell.size.0 {
-                let (ix, iy) = (cell.origin.0 + x, cell.origin.1 + y);
-                let color = cell.image.get_pixel(ix, iy).0;
-                let [r, g, b, alpha] = color;
-                if alpha == 0 {
-                    continue;
-                }
-                let mut px = cell.at.0 + x as i32;
-                if mirrored {
-                    px = canvas.0 as i32 - 1 - px;
-                }
-                let ramp = ramps.and_then(|ramps| ramps.get(&[r, g, b]).copied());
-                let color = ramp.map_or(color, |(ramp, step)| with_alpha(ramp[step], alpha));
-                let normal = cell.normal.as_ref().map(|normal| {
-                    let [nx, ny, nz, _] = normal.get_pixel(ix, iy).0;
-                    let unit = |v: u8| f32::from(v) / 127.5 - 1.0;
-                    // 法線マップは上が正、キャンバスは下が正
-                    let nx = if mirrored { -unit(nx) } else { unit(nx) };
-                    [nx, -unit(ny), unit(nz)]
-                });
-                let point = (px + offset.0, cell.at.1 + y as i32 + offset.1);
-                pixels.insert(
-                    point,
-                    Pixel {
-                        color,
-                        ramp,
-                        normal,
-                    },
-                );
-            }
-        }
-        Ok(pixels)
+    fn cast(&self) -> impl Iterator<Item = (Point, u32)> {
+        let cells = self.cast.into_iter().flat_map(|cast| cast.cells());
+        cells.map(|(point, cell)| (self.place(point), depth(cell)))
     }
 }
 
-fn with_alpha(Color([r, g, b]): Color, alpha: u8) -> [u8; 4] {
-    [r, g, b, alpha]
+fn depth(cell: u8) -> u32 {
+    u32::from(cell.saturating_sub(b'0'))
 }
 
-fn pixel_at(image: &mut RgbaImage, area: Area, (x, y): Point) -> Option<&mut Rgba<u8>> {
-    let x = u32::try_from(x - area.min.0).ok()?;
-    let y = u32::try_from(y - area.min.1).ok()?;
+/// Stacks the sprites, leaving the color and the depth of the shadow of each visible pixel.
+fn flatten(sprites: &[Sprite], shadow: Shadow) -> HashMap<Point, Cell> {
+    let mut stacked: HashMap<Point, (usize, Cell)> = HashMap::new();
+    for sprite in sprites {
+        if shadow == Shadow::Drawn {
+            for (point, depth) in &sprite.cast {
+                if let Some((owner, cell)) = stacked.get_mut(point)
+                    && *owner != sprite.owner
+                {
+                    cell.depth += depth;
+                }
+            }
+        }
+        for (&point, &cell) in &sprite.pixels {
+            let depth = match shadow {
+                Shadow::Drawn => cell.depth,
+                Shadow::Computed { light, depth } if in_shadow(sprites, sprite, point, light) => {
+                    depth
+                }
+                Shadow::Computed { .. } | Shadow::Off => 0,
+            };
+            stacked.insert(point, (sprite.owner, Cell { depth, ..cell }));
+        }
+    }
+    let cells = stacked.into_iter();
+    cells.map(|(point, (_, cell))| (point, cell)).collect()
+}
+
+/// Whether another component in front keeps the light from the point.
+fn in_shadow(sprites: &[Sprite], sprite: &Sprite, point: Point, light: (i32, i32, i32)) -> bool {
+    sprites.iter().any(|other| {
+        let height = other.elevation.saturating_sub(sprite.elevation);
+        let shift = |v: i32| (v as f32 / light.2 as f32 * height as f32).round() as i32;
+        let source = (
+            point.0.saturating_add(shift(light.0)),
+            point.1.saturating_add(shift(light.1)),
+        );
+        height > 0 && other.owner != sprite.owner && other.pixels.contains_key(&source)
+    })
+}
+
+fn pixel_at(image: &mut RgbaImage, bounds: Bounds, (x, y): Point) -> Option<&mut Rgba<u8>> {
+    let x = u32::try_from(x - bounds.min.0).ok()?;
+    let y = u32::try_from(y - bounds.min.1).ok()?;
     image.get_pixel_mut_checked(x, y)
 }
 
-fn blend(Rgba(below): &mut Rgba<u8>, above: [u8; 4]) {
-    let (a, b) = (u32::from(above[3]), u32::from(below[3]));
-    let rest = b * (255 - a);
-    let total = a * 255 + rest;
-    if total == 0 {
-        return;
-    }
-    for i in 0..3 {
-        let mixed = u32::from(above[i]) * a * 255 + u32::from(below[i]) * rest;
-        below[i] = ((mixed + total / 2) / total) as u8;
-    }
-    below[3] = ((total + 127) / 255) as u8;
-}
-
-/// 法線と、手前の部品が落とす影から、パレットの段をずらす。
-fn shade(
-    sprites: &[Sprite],
-    sprite: &Sprite,
-    point: Point,
-    pixel: &Pixel,
-    light: &Light,
-) -> [u8; 4] {
-    let Some((ramp, step)) = pixel.ramp else {
-        return pixel.color;
-    };
-    let (lx, ly, lz) = light.direction;
-    let (lx, ly, lz) = (lx as f32, ly as f32, lz as f32);
-    let mut step = step as i64;
-    if let Some([nx, ny, nz]) = pixel.normal {
-        let light_len = (lx * lx + ly * ly + lz * lz).sqrt();
-        let len = (nx * nx + ny * ny + nz * nz).sqrt().max(f32::EPSILON);
-        let facing = (nx * lx + ny * ly + nz * lz) / (len * light_len);
-        // 平らな面を基準にする
-        step += ((facing - lz / light_len) * 2.0).round() as i64;
-    }
-    let shadowed = sprites.iter().any(|other| {
-        let height = other.elevation.saturating_sub(sprite.elevation);
-        let shift = |v: f32| (v / lz * height as f32).round() as i32;
-        let source = (
-            point.0.saturating_add(shift(lx)),
-            point.1.saturating_add(shift(ly)),
-        );
-        height > 0 && other.owner != sprite.owner && other.pixels.contains_key(&source)
-    });
-    if shadowed {
-        step -= i64::from(light.shadow_steps);
-    }
-    let step = step.clamp(0, ramp.len() as i64 - 1) as usize;
-    with_alpha(ramp[step], pixel.color[3])
-}
-
-/// 足元を中心に、根の部品の幅に合わせた楕円。足元がなければ空。
+/// An ellipse centered on the feet, as wide as the root component. Empty without feet.
 fn ground_shadow(sprites: &[Sprite], ground: Option<Point>) -> impl Iterator<Item = Point> {
     let root = sprites.iter().filter(|s| s.owner == 0);
     let xs = root.flat_map(|s| s.pixels.keys().map(|p| p.0));
@@ -573,7 +577,7 @@ fn ground_shadow(sprites: &[Sprite], ground: Option<Point>) -> impl Iterator<Ite
     let inside = move |x: i32, y: i32| {
         let (x, y) = (i64::from(x), i64::from(y));
         let (x, y) = (2 * x, 2 * y);
-        // 端に1画素だけ飛び出さないよう、半画素だけ広げる
+        // Widen by half a pixel so that single pixels do not stick out at the ends
         let (w, h) = (2 * i64::from(half) + 1, 2 * i64::from(height) + 1);
         half > 0 && x * x * h * h + y * y * w * w <= w * w * h * h
     };

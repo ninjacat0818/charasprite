@@ -1,0 +1,15 @@
+id: cat-tail
+rig: "@charasprite/base/humanoid"
+kind: tail
+areas:
+  1: {name: outline, color: "#2E1A16"}
+  2: {name: fur,     color: "#7E4C2C"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    parts:
+      - layer: tail_back
+        art:
+          stand:
+            Down: {name: stand/down, at: [[25, 25]]}
+            Up: {name: stand/up, at: [[23, 25]]}
+            Right: {name: stand/right, at: [[11, 23]]}

@@ -1,6 +1,0 @@
-(
-  id: "skin-light",
-  rig: "@charasprite/base/humanoid",
-  group: "skin",
-  colors: ["#8A4B3C", "#C9806A", "#F0B090", "#FFD5BC"],
-)

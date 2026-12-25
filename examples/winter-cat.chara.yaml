@@ -1,0 +1,6 @@
+format: 1
+components:  # what the looks can use
+  - "@example/starter"
+  - "@example/winter"
+colors: {skin: "#BD7C54", skin_outline: "#5A3022"}  # the same in every look
+default: winter-cat-normal

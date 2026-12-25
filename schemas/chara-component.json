@@ -1,0 +1,648 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "charasprite component",
+  "type": "object",
+  "properties": {
+    "areas": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[1-9a-z]$": {
+          "$ref": "#/definitions/Area"
+        }
+      }
+    },
+    "credits": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/Credit"
+      }
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "license": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "rig": {
+      "$ref": "#/definitions/DataId"
+    },
+    "shapes": {
+      "description": "Shapes it satisfies, in order of preference.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/DataId"
+      }
+    },
+    "views": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^@[a-z0-9_-]+/[a-z0-9_-]+/[a-z0-9_-]+$": {
+          "$ref": "#/definitions/Art"
+        }
+      }
+    },
+    "wear": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Wear"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "rig",
+    "kind"
+  ],
+  "definitions": {
+    "Area": {
+      "description": "What an index in the art means. Has either `color` or `shared`.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "The color, unless the character changes it.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/Name"
+        },
+        "shared": {
+          "description": "Name of a shared color of the rig.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "color"
+          ]
+        },
+        {
+          "required": [
+            "shared"
+          ]
+        }
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "Art": {
+      "description": "Art for one view. A list with `shapes` if the kind has `fits`, and a map without `shapes` otherwise.",
+      "anyOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ArtDef"
+            }
+          ],
+          "not": {
+            "required": [
+              "shapes"
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ArtDef"
+              }
+            ],
+            "required": [
+              "shapes"
+            ]
+          },
+          "minItems": 1
+        }
+      ]
+    },
+    "ArtDef": {
+      "type": "object",
+      "properties": {
+        "covers": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Cover"
+          }
+        },
+        "offsets": {
+          "description": "Slot → offset of the child.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "Down": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                },
+                "DownLeft": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                },
+                "DownRight": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                },
+                "Left": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                },
+                "Right": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                },
+                "Up": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                },
+                "UpLeft": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                },
+                "UpRight": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int32"
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "default": {}
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Part"
+          }
+        },
+        "shapes": {
+          "description": "The shapes that use this art. Used only in lists.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/DataId"
+          }
+        },
+        "states": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/StateArt"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "parts"
+      ]
+    },
+    "Color": {
+      "description": "`#RRGGBB`",
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$"
+    },
+    "Cover": {
+      "description": "Changes the state of other components and erases part of them.",
+      "type": "object",
+      "properties": {
+        "mask": {
+          "$ref": "#/definitions/Mask"
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "mask"
+      ]
+    },
+    "Credit": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "DataId": {
+      "description": "ID of data in a package: `@namespace/package/name`",
+      "type": "string",
+      "pattern": "^@[a-z0-9_-]+/[a-z0-9_-]+/[a-z0-9_-]+$"
+    },
+    "Frames": {
+      "description": "Drawings in one folder and where to place them.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Canvas position of the top-left corner for each frame of the pose, or a single one.",
+          "type": "array",
+          "default": [
+            [
+              0,
+              0
+            ]
+          ],
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "integer",
+                "format": "int32"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "name": {
+          "$ref": "#/definitions/GridName"
+        },
+        "order": {
+          "description": "Number of the drawing for each frame of the pose, or a single one used for all of them.\nWhen omitted, they are used in order, and a drawing alone in its folder is used for all.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "GridName": {
+      "description": "Folder of drawings, from the folder next to the file, such as `stand/down`",
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+(/[a-z0-9_-]+)*$"
+    },
+    "Mask": {
+      "oneOf": [
+        {
+          "description": "Erases only when the target has no art for `state`.",
+          "type": "object",
+          "properties": {
+            "Fallback": {
+              "$ref": "#/definitions/MaskShape"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Fallback"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Always": {
+              "$ref": "#/definitions/MaskShape"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Always"
+          ]
+        }
+      ]
+    },
+    "MaskShape": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "Full"
+          ]
+        },
+        {
+          "description": "Erases the parts written with `#`.",
+          "type": "object",
+          "properties": {
+            "Grid": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "Down": {
+                    "$ref": "#/definitions/Picture"
+                  },
+                  "DownLeft": {
+                    "$ref": "#/definitions/Picture"
+                  },
+                  "DownRight": {
+                    "$ref": "#/definitions/Picture"
+                  },
+                  "Left": {
+                    "$ref": "#/definitions/Picture"
+                  },
+                  "Right": {
+                    "$ref": "#/definitions/Picture"
+                  },
+                  "Up": {
+                    "$ref": "#/definitions/Picture"
+                  },
+                  "UpLeft": {
+                    "$ref": "#/definitions/Picture"
+                  },
+                  "UpRight": {
+                    "$ref": "#/definitions/Picture"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Grid"
+          ]
+        }
+      ]
+    },
+    "Name": {
+      "description": "Name of lowercase letters, digits, `-` and `_`",
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "Part": {
+      "type": "object",
+      "properties": {
+        "art": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "Down": {
+                "$ref": "#/definitions/Picture"
+              },
+              "DownLeft": {
+                "$ref": "#/definitions/Picture"
+              },
+              "DownRight": {
+                "$ref": "#/definitions/Picture"
+              },
+              "Left": {
+                "$ref": "#/definitions/Picture"
+              },
+              "Right": {
+                "$ref": "#/definitions/Picture"
+              },
+              "Up": {
+                "$ref": "#/definitions/Picture"
+              },
+              "UpLeft": {
+                "$ref": "#/definitions/Picture"
+              },
+              "UpRight": {
+                "$ref": "#/definitions/Picture"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "elevation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32",
+          "default": null
+        },
+        "layer": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "art"
+      ]
+    },
+    "Picture": {
+      "anyOf": [
+        {
+          "description": "Draws nothing. In a mask, erases nothing.",
+          "type": "string",
+          "const": "Hidden"
+        },
+        {
+          "$ref": "#/definitions/Frames"
+        }
+      ]
+    },
+    "StateArt": {
+      "description": "Art for a state, which replaces `parts` entirely.",
+      "type": "object",
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Part"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "parts"
+      ]
+    },
+    "Wear": {
+      "type": "object",
+      "properties": {
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tier": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tier",
+        "regions"
+      ]
+    }
+  }
+}

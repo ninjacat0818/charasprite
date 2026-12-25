@@ -1,48 +1,48 @@
-use serde::{Deserialize, Serialize};
+use std::fmt;
 
-use crate::{Color, Credit, DataId, Direction, Map, Point};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{
+        MapAccess, SeqAccess, Visitor,
+        value::{MapAccessDeserializer, SeqAccessDeserializer},
+    },
+};
 
-/// ポーズ → 向き → 値。
+use crate::{Area, AreaIndex, Credit, DataId, Direction, Map, Pictures, Point};
+
+/// Pose → direction → value.
 pub type ByPose<T> = Map<String, Map<Direction, T>>;
-pub type Images = ByPose<Picture>;
 
-/// 体型と頭の型。輪郭の約束を表す。
+/// A shape of a kind, such as a body shape. It stands for a promise about the outline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct OutlineType {
+pub struct Shape {
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::schema::NAME)))]
     pub id: String,
     pub rig: DataId,
-    /// ビュー → 基準の輪郭。
+    /// The kind whose components can satisfy it.
+    pub kind: String,
+    /// View → reference outline, written with `#`.
     #[serde(default)]
-    pub templates: Map<DataId, Images>,
+    pub templates: Map<DataId, Pictures>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Palette {
-    pub id: String,
-    pub rig: DataId,
-    pub group: String,
-    /// 暗い順。
-    pub colors: Vec<Color>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Component {
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::schema::NAME)))]
     pub id: String,
     pub rig: DataId,
     pub kind: String,
     #[serde(default)]
     pub wear: Option<Wear>,
     #[serde(default)]
-    pub colors: Map<String, ColorSlot>,
-    /// 満たす体型。優先順。
+    pub areas: Map<AreaIndex, Area>,
+    /// Shapes it satisfies, in order of preference.
     #[serde(default)]
-    pub body_types: Vec<DataId>,
-    /// 満たす頭の型。優先順。
-    #[serde(default)]
-    pub head_types: Vec<DataId>,
+    pub shapes: Vec<DataId>,
     #[serde(default)]
     pub views: Map<DataId, Art>,
     #[serde(default)]
@@ -52,24 +52,19 @@ pub struct Component {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Wear {
     pub tier: String,
     pub regions: Vec<String>,
 }
 
+/// Art for one view, added to an existing component.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ColorSlot {
-    pub group: String,
-    /// 絵を描いた色。
-    pub base: DataId,
-}
-
-/// 既存のコンポーネントに足す、あるビューの絵。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExtraArt {
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::schema::NAME)))]
     pub id: String,
     pub component: DataId,
     pub view: DataId,
@@ -80,85 +75,92 @@ pub struct ExtraArt {
     pub credits: Vec<Credit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Art for one view. Kinds without `fits` have a single one, and the others a list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
 pub enum Art {
     Common(ArtDef),
-    ByBody(Vec<ArtDef>),
-    ByHead(Vec<ArtDef>),
+    /// Art for each shape of the kind given in `fits`.
+    ByShape(Vec<ArtDef>),
 }
 
 impl Art {
     pub fn defs(&self) -> &[ArtDef] {
         match self {
             Art::Common(def) => std::slice::from_ref(def),
-            Art::ByBody(defs) | Art::ByHead(defs) => defs,
+            Art::ByShape(defs) => defs,
         }
     }
 }
 
+impl<'de> Deserialize<'de> for Art {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Form;
+        impl<'de> Visitor<'de> for Form {
+            type Value = Art;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map with `parts`, or a list of maps with `shapes` and `parts`")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Art, M::Error> {
+                ArtDef::deserialize(MapAccessDeserializer::new(map)).map(Art::Common)
+            }
+
+            fn visit_seq<S: SeqAccess<'de>>(self, seq: S) -> Result<Art, S::Error> {
+                Vec::deserialize(SeqAccessDeserializer::new(seq)).map(Art::ByShape)
+            }
+        }
+        deserializer.deserialize_any(Form)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ArtDef {
-    /// この絵を使う体型か頭の型。`Common` では書けない。
+    /// The shapes that use this art. Used only in lists.
     #[serde(default)]
-    pub types: Vec<DataId>,
+    pub shapes: Vec<DataId>,
     pub parts: Vec<Part>,
     #[serde(default)]
     pub states: Map<String, StateArt>,
     #[serde(default)]
     pub covers: Vec<Cover>,
-    /// スロット → 子のずれ。
+    /// Slot → offset of the child.
     #[serde(default)]
-    pub offsets: Map<String, ByPose<Offset>>,
+    pub offsets: Map<String, ByPose<Vec<Point>>>,
 }
 
-/// ある状態のとき、`parts` を丸ごと置き換える絵。
+/// Art for a state, which replaces `parts` entirely.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StateArt {
     pub parts: Vec<Part>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Part {
     pub layer: String,
     #[serde(default)]
     pub elevation: Option<i32>,
-    pub images: Images,
+    pub art: Pictures,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub enum Picture {
-    Image {
-        path: String,
-        #[serde(default)]
-        at: Point,
-        #[serde(default)]
-        normal: Option<String>,
-    },
-    Sheet {
-        path: String,
-        row: u32,
-        #[serde(default)]
-        frame: Option<(u32, u32)>,
-        #[serde(default)]
-        at: Point,
-        #[serde(default)]
-        normal: Option<String>,
-    },
-    Hidden,
+/// The value for a frame of the pose, from a list with one for each frame or a single one for all.
+pub fn at_frame<T>(values: &[T], index: u32) -> Option<&T> {
+    match values {
+        [value] => Some(value),
+        values => values.get(index as usize),
+    }
 }
 
+/// Changes the state of other components and erases part of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum Offset {
-    Fixed(i32, i32),
-    Frames(Vec<Point>),
-}
-
-/// 他の部品の状態を変え、一部を消す指定。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Cover {
     pub target: String,
@@ -168,14 +170,15 @@ pub struct Cover {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Mask {
-    /// 対象に `state` の絵がないときだけ消す。
-    Fallback(Shape),
-    Always(Shape),
+    /// Erases only when the target has no art for `state`.
+    Fallback(MaskShape),
+    Always(MaskShape),
 }
 
 impl Mask {
-    pub fn shape(&self) -> &Shape {
+    pub fn shape(&self) -> &MaskShape {
         match self {
             Mask::Fallback(shape) | Mask::Always(shape) => shape,
         }
@@ -183,8 +186,9 @@ impl Mask {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum Shape {
-    /// 不透明な部分を消す。
-    Images(Images),
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum MaskShape {
+    /// Erases the parts written with `#`.
+    Grid(Pictures),
     Full,
 }

@@ -1,6 +1,0 @@
-(
-  id: "wood-oak",
-  rig: "@charasprite/base/humanoid",
-  group: "wood",
-  colors: ["#3A2414", "#5F3E22", "#8A6036", "#B4874F"],
-)

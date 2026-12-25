@@ -1,0 +1,40 @@
+id: coat
+rig: "@charasprite/base/humanoid"
+kind: clothes
+wear: {tier: outer, regions: [torso, arms, legs]}
+areas:
+  1: {name: outline,   color: "#1C2748"}
+  2: {name: cloth,     color: "#4A6BA8"}
+  3: {name: highlight, color: "#7698D0"}
+views:
+  "@charasprite/base/humanoid-quarter-48-48":
+    - shapes: ["@charasprite/base/slim"]
+      parts:
+        - layer: clothes_front
+          art:
+            stand:
+              Down: {name: stand/down, at: [[13, 23]]}
+              Up: Hidden
+              Right: {name: stand/right, at: [[18, 23]]}
+            sit:
+              Down: {name: sit/down, at: [[13, 27]]}
+              Up: Hidden
+              Right: {name: sit/right, at: [[18, 27]]}
+            walk:
+              Down: {name: walk/down, order: [0, 1, 2, 1], at: [[13, 22]]}
+              Up: Hidden
+              Right: {name: walk/right, order: [0, 1, 2, 1], at: [[18, 23], [18, 22], [18, 23], [18, 22]]}
+        - layer: clothes_back
+          art:
+            stand:
+              Down: Hidden
+              Up: {name: stand/up, at: [[13, 23]]}
+              Right: Hidden
+            sit:
+              Down: Hidden
+              Up: {name: sit/up, at: [[13, 27]]}
+              Right: Hidden
+            walk:
+              Down: Hidden
+              Up: {name: walk/up, order: [0, 1, 2, 1], at: [[13, 22]]}
+              Right: Hidden

@@ -1,6 +1,0 @@
-(
-  id: "fabric-blue",
-  rig: "@charasprite/base/humanoid",
-  group: "fabric",
-  colors: ["#1C2748", "#2F4478", "#4A6BA8", "#7698D0"],
-)
