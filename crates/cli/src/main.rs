@@ -1,14 +1,9 @@
 mod args;
 
-use std::{
-    error::Error,
-    fs,
-    path::{Path, PathBuf},
-    process::ExitCode,
-};
+use std::{error::Error, fs, path::Path, process::ExitCode};
 
 use charasprite::{
-    Character, PackageData, Project, compat,
+    Character, Project,
     format::{Direction, Display},
     image::{RgbaImage, imageops},
 };
@@ -37,7 +32,6 @@ fn run(command: Command) -> Result<()> {
             time,
         } => draw(&drawing, Frames::One { direction, time }),
         Command::Sheet { drawing } => draw(&drawing, Frames::All),
-        Command::Compat { old, new } => compare(&old, &new),
     }
 }
 
@@ -249,21 +243,4 @@ fn draw(drawing: &Drawing, frames: Frames) -> Result<()> {
         println!("{}: ground shadow", shadow_path.display());
     }
     Ok(())
-}
-
-fn compare(old: &Path, new: &Path) -> Result<()> {
-    let read = |path: &Path| -> Result<PackageData> {
-        PackageData::read(&PathBuf::from(path)).map_err(|problems| lines(&problems).into())
-    };
-    let breaking = compat::package(&read(old)?, &read(new)?);
-    if breaking.is_empty() {
-        println!("the version bump fits the changes");
-        Ok(())
-    } else {
-        Err(format!(
-            "cannot be published with this version bump\n{}",
-            lines(&breaking)
-        )
-        .into())
-    }
 }

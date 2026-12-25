@@ -2202,6 +2202,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "charasprite-package-cli"
+version = "0.0.1"
+dependencies = [
+ "charasprite",
+ "charasprite-package",
+ "clap",
+ "tempfile",
+]
+
+[[package]]
 name = "charasprite-schema"
 version = "0.0.1"
 dependencies = [

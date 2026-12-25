@@ -1,0 +1,18 @@
+[package]
+name = "charasprite-package-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "charasprite-package"
+path = "src/main.rs"
+# The documentation would have the same name as that of the library
+doc = false
+
+[dependencies]
+charasprite.workspace = true
+charasprite-package.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

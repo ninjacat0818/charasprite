@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use charasprite::format::{DataId, Direction, Shadow};
 use clap::{Args, Parser, Subcommand};
 
-/// Checks and draws charasprite packages.
+/// Checks and draws charasprite looks and characters.
 ///
 /// The files of looks and characters must be in the folder of a project, which has charasprite.yaml
 /// and packages/.
@@ -38,13 +38,6 @@ pub enum Command {
     Sheet {
         #[command(flatten)]
         drawing: Drawing,
-    },
-    /// Check that a version bump fits the changes of a package.
-    Compat {
-        /// Folder of the published version.
-        old: PathBuf,
-        /// Folder of the new version.
-        new: PathBuf,
     },
 }
 

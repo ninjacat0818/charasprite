@@ -33,6 +33,7 @@ cargo run -p charasprite-gui
 cargo run -p charasprite-cli -- check examples/hero.chara.yaml
 cargo run -p charasprite-cli -- sheet examples/winter-cat.chara.yaml target/winter-cat.png --pose walk
 cargo run -p charasprite-cli -- render examples/hero.chara.yaml target/hero-face.png --crop face
+cargo run -p charasprite-package-cli -- check examples/packages/@example/starter/0.1
 ```
 
 Shadows are drawn as in the art (`Drawn`). Add `--shadow "-1,-1,2,1"` to compute them from a light instead, or `--shadow Off` to leave them out.

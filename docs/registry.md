@@ -2,7 +2,7 @@
 
 How packages are archived, published, found and installed. What a package contains, and the rules for its versions, are in [`format.md`](format.md).
 
-Archives (chapter 2) are implemented in `crates/package`. The rest is not yet. Much of the design comes from the mod registry of [Rune](https://github.com/runeengine/rune). Chapter 10 lists what was taken from it and what differs.
+Archives (chapter 2) are implemented in `crates/package`, and `check` and `compat` (chapter 5) in `crates/package-cli`. The rest is not yet. Much of the design comes from the mod registry of [Rune](https://github.com/runeengine/rune). Chapter 10 lists what was taken from it and what differs.
 
 ## 1. Overview
 
@@ -123,9 +123,26 @@ The registry refuses the archive unless all of these hold:
 6. The version is higher than every published version of the same series, including yanked ones. Older series can still get new versions.
 7. The changes from the newest version of the series that is not yanked or removed are compatible (`compat`).
 
-Every problem found is returned, not only the first. `charasprite-cli publish --dry-run` makes the same checks locally, without a token, and shows the files that go into the archive, those left out, its size and both hashes. The registry repeats them, because it cannot trust the client.
+Every problem found is returned, not only the first. `charasprite-package publish --dry-run` makes the same checks locally, without a token, and shows the files that go into the archive, those left out, its size and both hashes. The registry repeats them, because it cannot trust the client.
 
 The archive is stored before the version is recorded, so a version never points to a missing archive. The version is recorded only if the series has not changed since step 7. Otherwise the checks are made again, so that two uploads at the same time cannot both pass.
+
+### Commands
+
+Authors of packages use the program `charasprite-package`. It is separate from `charasprite-cli`, which is for projects, so that a program that is given a token in CI does nothing else, and changes to drawing and installing do not affect it. No command is in both, except that each has a `check` for its own files.
+
+| Command | |
+|---|---|
+| `check <folder>` | Validates a package with the dependencies next to it in `packages/`, and shows what is left out of the archive. Does not use the network, so it does not check what depends on the registry |
+| `compat <old> <new>` | Checks that a version bump fits the changes between two folders |
+| `publish <folder> [--dry-run]` | Checks and publishes |
+| `yank`, `unyank <package>@<version>` | |
+| `login`, `logout` | Saves or forgets a token. `login` checks it first |
+
+- The registry is given by `--registry`, then the environment variable `CHARASPRITE_REGISTRY`, then the default registry.
+- The token is the environment variable `CHARASPRITE_TOKEN`, which is for CI, or else the one saved by `login`. It cannot be given as an argument, because arguments can be seen by other programs and in logs.
+- Saved tokens are kept by the URL of the registry in the user's configuration folder, never in a project. A saved token is sent only to its own registry.
+- Built programs are attached to GitHub Releases with their SHA-256, so that CI does not have to build them.
 
 ### Yanking
 
@@ -188,13 +205,11 @@ It is sorted by ID and version, and is committed with the project. Committing `p
 | `add <package>[@<version>]` | Adds to `dependencies`, with the newest version if none is given, and installs |
 | `remove <package>` | The reverse of `add` |
 | `update [<package>...]` | Moves to the newest versions of the same series |
-| `publish <folder> [--dry-run]` | Checks and publishes |
-| `yank`, `unyank <package>@<version>` | |
-| `login`, `logout` | Saves or forgets a token. `login` checks it first |
+
+These are commands of `charasprite-cli`. They need no token.
 
 - The registry is given by `--registry`, then the environment variable `CHARASPRITE_REGISTRY`, then the lockfile, then the default registry.
 - An existing lockfile is not moved to another registry without `--registry`.
-- Tokens are saved by the URL of the registry in the user's configuration folder, never in a project. A token is sent only to its own registry.
 
 ## 7. API
 
@@ -273,6 +288,7 @@ READMEs come from anyone, so scripts and raw HTML in them are not shown.
 | `package` | Making and reading archives, hashes | `format`. No server, network or GUI |
 | `registry-api` | Types and paths of the API | `package` |
 | `registry-client` | Calling the API | `registry-api` |
+| `package-cli` | The program `charasprite-package`. Not part of `package`, because `registry-client` depends on that, and the server would get what only the program needs | `package`, `registry-client`, `charasprite` |
 | `install` | Choosing versions, lockfile, cache, `packages/`. Choosing is separate from input and output, so it can be tested alone | `registry-client` |
 | `registry` | Server | `registry-api`, `charasprite` |
 
@@ -303,10 +319,10 @@ An unknown field is an error, so new fields must be added before the first relea
 
 ### Order
 
-1. `package`: archives and hashes
+1. `package`: archives and hashes. `package-cli` with `check` and `compat`
 2. `registry-api`, and `install` against an index and archives in a local folder
 3. `registry` with accounts made on the server: namespaces, publishing, yanking
-4. `registry-client`, and `login`, `publish` and `yank` in the CLI
+4. `registry-client`, and `login`, `publish` and `yank` in `package-cli`, with built programs for CI
 5. Signing in and account pages, then search and package pages
 6. Object storage, limits and removal, then opening a public registry
 7. Images on package pages, and installing from the GUI
