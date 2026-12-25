@@ -32,6 +32,8 @@ fn run(command: Command) -> Result<()> {
             time,
         } => draw(&drawing, Frames::One { direction, time }),
         Command::Sheet { drawing } => draw(&drawing, Frames::All),
+        #[cfg(feature = "gui")]
+        Command::Gui { folder } => Ok(charasprite_gui::run(&folder)?),
     }
 }
 

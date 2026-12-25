@@ -3,6 +3,15 @@ name = "charasprite-cli"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "chara"
+path = "src/main.rs"
+
+[features]
+# The `gui` command
+gui = ["dep:charasprite-gui"]
+
 [dependencies]
 charasprite.workspace = true
+charasprite-gui = { workspace = true, optional = true }
 clap.workspace = true

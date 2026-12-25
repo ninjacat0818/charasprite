@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand};
 /// The files of looks and characters must be in the folder of a project, which has charasprite.yaml
 /// and packages/.
 #[derive(Debug, Parser)]
-#[command(version)]
+#[command(name = "chara", version)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -38,6 +38,13 @@ pub enum Command {
     Sheet {
         #[command(flatten)]
         drawing: Drawing,
+    },
+    /// Open the dress-up GUI.
+    #[cfg(feature = "gui")]
+    Gui {
+        /// Folder of the project.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
     },
 }
 
@@ -94,7 +101,7 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Command, ErrorKind> {
-        let args = ["charasprite-cli"].iter().chain(args);
+        let args = ["chara"].iter().chain(args);
         Cli::try_parse_from(args)
             .map(|cli| cli.command)
             .map_err(|e| e.kind())

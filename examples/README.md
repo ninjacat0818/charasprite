@@ -24,12 +24,12 @@ In VS Code, the YAML extension (`redhat.vscode-yaml`) completes and checks these
 
 `check` checks every look of the character, and `sheet` and `render` draw its default look. All of them also accept a look, such as `examples/hero-normal.chara-look.yaml`.
 
-The GUI opens this folder, or the project folder given as an argument. It saves changes over the look or as a new look. Saving over a look rewrites its file, so comments and anchors (`&name`) in it are lost.
+`gui` opens the project folder given as an argument, or the current folder. It is only in programs built with the feature `gui`, because Bevy takes long to build. It saves changes over the look or as a new look. Saving over a look rewrites its file, so comments and anchors (`&name`) in it are lost.
 
 Run these from the root of the repository. The output goes to `target/`.
 
 ```
-cargo run -p charasprite-gui
+cargo run -p charasprite-cli --features gui -- gui examples
 cargo run -p charasprite-cli -- check examples/hero.chara.yaml
 cargo run -p charasprite-cli -- sheet examples/winter-cat.chara.yaml target/winter-cat.png --pose walk
 cargo run -p charasprite-cli -- render examples/hero.chara.yaml target/hero-face.png --crop face
