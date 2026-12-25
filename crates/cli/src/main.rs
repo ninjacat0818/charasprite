@@ -1,3 +1,5 @@
+mod args;
+
 use std::{
     error::Error,
     fs,
@@ -7,36 +9,18 @@ use std::{
 
 use charasprite::{
     Character, PackageData, Project, compat,
-    format::{DataId, Direction, Display, Shadow},
+    format::{Direction, Display},
     image::{RgbaImage, imageops},
 };
+use charasprite_package::{Checksum, PackageFiles};
+use clap::Parser;
 
-const USAGE: &str = "\
-Usage:
-  charasprite-cli check  <file>
-  charasprite-cli render <file> <output.png> [options]
-  charasprite-cli sheet  <file> <output.png> [options]
-  charasprite-cli compat <folder of the published version> <folder of the new version>
-
-<file> is <name.chara-look.yaml> or <name.chara.yaml>. For a character, check checks all of its looks,
-and render and sheet draw its default look.
-The file must be in the folder of a project, which has charasprite.yaml and packages/.
-render writes one frame, and sheet writes every frame of one pose (rows are directions, columns are frames).
-
-Options:
-  --view <ID>              View. Can be omitted if there is only one ('@charasprite/base/humanoid-quarter-48-48')
-  --pose <name>            Pose (default: the default pose)
-  --direction <direction>  Down, Up, Left, Right and so on (render only; default: the first direction)
-  --time <ms>              Elapsed time (render only)
-  --crop <name>            Crop with the view's crops
-  --shadow <shadow>        Drawn (default), Off, or x,y,z,depth to compute shadows from a light
-                           (example: -1,-1,2,1)";
+use args::{Cli, Command, Drawing};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -45,18 +29,17 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &[String]) -> Result<()> {
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    match args[..] {
-        ["check", character] => check(Path::new(character)),
-        ["render", character, output, ref options @ ..] => {
-            render(Path::new(character), Path::new(output), options, false)
-        }
-        ["sheet", character, output, ref options @ ..] => {
-            render(Path::new(character), Path::new(output), options, true)
-        }
-        ["compat", old, new] => compare(Path::new(old), Path::new(new)),
-        _ => Err(USAGE.into()),
+fn run(command: Command) -> Result<()> {
+    match command {
+        Command::Check { file } => check(&file),
+        Command::Render {
+            drawing,
+            direction,
+            time,
+        } => draw(&drawing, Frames::One { direction, time }),
+        Command::Sheet { drawing } => draw(&drawing, Frames::All),
+        Command::Compat { old, new } => compare(&old, &new),
+        Command::Pack { folder, output } => pack(&folder, output),
     }
 }
 
@@ -169,65 +152,24 @@ fn report(look: &str, character: &Character) {
     }
 }
 
-#[derive(Default)]
-struct Options {
-    view: Option<DataId>,
-    pose: Option<String>,
-    direction: Option<Direction>,
-    time_ms: u64,
-    crop: Option<String>,
-    shadow: Shadow,
+enum Frames {
+    One {
+        direction: Option<Direction>,
+        time: u64,
+    },
+    /// Every frame of the pose in every direction.
+    All,
 }
 
-fn options(args: &[&str], sheet: bool) -> Result<Options> {
-    let mut options = Options::default();
-    let mut args = args.iter();
-    while let Some(name) = args.next() {
-        let value = *args
-            .next()
-            .ok_or_else(|| format!("{name} requires a value"))?;
-        match *name {
-            "--view" => options.view = Some(value.parse()?),
-            "--pose" => options.pose = Some(value.to_owned()),
-            "--direction" if !sheet => {
-                let found = Direction::ALL.into_iter().find(|d| d.to_string() == value);
-                options.direction =
-                    Some(found.ok_or_else(|| format!("direction `{value}` does not exist"))?);
-            }
-            "--time" if !sheet => options.time_ms = value.parse()?,
-            "--crop" => options.crop = Some(value.to_owned()),
-            "--shadow" => options.shadow = shadow(value)?,
-            _ => return Err(format!("unknown option {name}\n\n{USAGE}").into()),
-        }
-    }
-    Ok(options)
-}
-
-fn shadow(value: &str) -> Result<Shadow> {
-    match value {
-        "Drawn" => return Ok(Shadow::Drawn),
-        "Off" => return Ok(Shadow::Off),
-        _ => {}
-    }
-    let parts: std::result::Result<Vec<i32>, _> =
-        value.split(',').map(|v| v.trim().parse()).collect();
-    match parts.as_deref() {
-        Ok([x, y, z, depth]) if *depth >= 0 => Ok(Shadow::Computed {
-            light: (*x, *y, *z),
-            depth: depth.unsigned_abs(),
-        }),
-        _ => Err("--shadow must be Drawn, Off or x,y,z,depth".into()),
-    }
-}
-
-fn render(path: &Path, output: &Path, args: &[&str], sheet: bool) -> Result<()> {
-    let options = options(args, sheet)?;
+fn draw(drawing: &Drawing, frames: Frames) -> Result<()> {
+    let (path, output) = (&drawing.file, &drawing.output);
+    let sheet = matches!(frames, Frames::All);
     let project = project(path)?;
     let character = open(&project, &looks(&project, path)?[0])?;
     let library = character.library();
     let rig_id = character.rig();
-    let view_id = match options.view {
-        Some(view) => character.resolve(&view),
+    let view_id = match &drawing.view {
+        Some(view) => character.resolve(view),
         None => match &library.views_of(rig_id)[..] {
             [view] => view.clone(),
             [] => return Err("this rig has no view".into()),
@@ -236,22 +178,23 @@ fn render(path: &Path, output: &Path, args: &[&str], sheet: bool) -> Result<()> 
     };
     let view = library.view(&view_id).ok_or("the view does not exist")?;
     let rig = library.rig(rig_id).ok_or("the rig does not exist")?;
-    let pose = options.pose.unwrap_or_else(|| rig.default_pose.clone());
-    let directions: Vec<_> = if sheet {
-        view.directions.keys().copied().collect()
-    } else {
-        let first = view.directions.keys().next().copied();
-        options.direction.or(first).into_iter().collect()
+    let pose = drawing.pose.as_ref().unwrap_or(&rig.default_pose).clone();
+    let (directions, time_ms): (Vec<_>, _) = match frames {
+        Frames::All => (view.directions.keys().copied().collect(), 0),
+        Frames::One { direction, time } => {
+            let first = view.directions.keys().next().copied();
+            (direction.or(first).into_iter().collect(), time)
+        }
     };
     let mut display = Display {
         view: view_id.clone(),
         pose,
         direction: directions[0],
-        time_ms: options.time_ms,
-        shadow: options.shadow,
+        time_ms,
+        shadow: drawing.shadow,
     };
     // The position of a crop depends on the direction, but its size is always the same
-    let bounds = match &options.crop {
+    let bounds = match &drawing.crop {
         Some(name) => directions
             .iter()
             .map(|direction| {
@@ -325,4 +268,22 @@ fn compare(old: &Path, new: &Path) -> Result<()> {
         )
         .into())
     }
+}
+
+fn pack(folder: &Path, output: Option<PathBuf>) -> Result<()> {
+    // Finds files with wrong names, which would only be left out of the archive
+    PackageData::read(folder).map_err(|problems| lines(&problems))?;
+    let (files, left_out) = PackageFiles::from_folder(folder)?;
+    let archive = files.to_archive()?;
+    let output = output.unwrap_or_else(|| PathBuf::from(files.archive_name()));
+    fs::write(&output, &archive).map_err(|e| format!("{}: {e}", output.display()))?;
+    for path in left_out {
+        eprintln!("left out: {path}");
+    }
+    let manifest = files.manifest();
+    println!("{} {}: {}", manifest.id, manifest.version, output.display());
+    println!("files: {}, bytes: {}", files.iter().count(), archive.len());
+    println!("checksum: {}", Checksum::of(&archive));
+    println!("content hash: {}", files.content_hash());
+    Ok(())
 }

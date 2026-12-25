@@ -11,6 +11,7 @@ bevy = { version = "0.20", default-features = false, features = ["ui", "complex_
 charasprite = { path = "crates/charasprite" }
 charasprite-format = { path = "crates/format" }
 charasprite-package = { path = "crates/package" }
+clap = { version = "4", features = ["derive"] }
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 jsonschema = { version = "0.66", default-features = false }
