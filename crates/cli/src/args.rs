@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use charasprite::format::{DataId, Direction, Shadow};
 use clap::{Args, Parser, Subcommand};
 
-/// Checks, draws and packs charasprite packages.
+/// Checks and draws charasprite packages.
 ///
 /// The files of looks and characters must be in the folder of a project, which has charasprite.yaml
 /// and packages/.
@@ -45,15 +45,6 @@ pub enum Command {
         old: PathBuf,
         /// Folder of the new version.
         new: PathBuf,
-    },
-    /// Make an archive of a package.
-    ///
-    /// Checks only the syntax and the names of the files.
-    Pack {
-        /// Folder of the package.
-        folder: PathBuf,
-        /// Archive to write [default: <namespace>-<name>-<version>.charapkg in the current folder].
-        output: Option<PathBuf>,
     },
 }
 

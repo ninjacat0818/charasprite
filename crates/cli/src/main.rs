@@ -12,7 +12,6 @@ use charasprite::{
     format::{Direction, Display},
     image::{RgbaImage, imageops},
 };
-use charasprite_package::{Checksum, PackageFiles};
 use clap::Parser;
 
 use args::{Cli, Command, Drawing};
@@ -39,7 +38,6 @@ fn run(command: Command) -> Result<()> {
         } => draw(&drawing, Frames::One { direction, time }),
         Command::Sheet { drawing } => draw(&drawing, Frames::All),
         Command::Compat { old, new } => compare(&old, &new),
-        Command::Pack { folder, output } => pack(&folder, output),
     }
 }
 
@@ -268,22 +266,4 @@ fn compare(old: &Path, new: &Path) -> Result<()> {
         )
         .into())
     }
-}
-
-fn pack(folder: &Path, output: Option<PathBuf>) -> Result<()> {
-    // Finds files with wrong names, which would only be left out of the archive
-    PackageData::read(folder).map_err(|problems| lines(&problems))?;
-    let (files, left_out) = PackageFiles::from_folder(folder)?;
-    let archive = files.to_archive()?;
-    let output = output.unwrap_or_else(|| PathBuf::from(files.archive_name()));
-    fs::write(&output, &archive).map_err(|e| format!("{}: {e}", output.display()))?;
-    for path in left_out {
-        eprintln!("left out: {path}");
-    }
-    let manifest = files.manifest();
-    println!("{} {}: {}", manifest.id, manifest.version, output.display());
-    println!("files: {}, bytes: {}", files.iter().count(), archive.len());
-    println!("checksum: {}", Checksum::of(&archive));
-    println!("content hash: {}", files.content_hash());
-    Ok(())
 }

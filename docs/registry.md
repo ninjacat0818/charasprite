@@ -2,7 +2,7 @@
 
 How packages are archived, published, found and installed. What a package contains, and the rules for its versions, are in [`format.md`](format.md).
 
-Archives (chapter 2) and the command `pack` are implemented, in `crates/package` and `crates/cli`. The rest is not yet. Much of the design comes from the mod registry of [Rune](https://github.com/runeengine/rune). Chapter 10 lists what was taken from it and what differs.
+Archives (chapter 2) are implemented in `crates/package`. The rest is not yet. Much of the design comes from the mod registry of [Rune](https://github.com/runeengine/rune). Chapter 10 lists what was taken from it and what differs.
 
 ## 1. Overview
 
@@ -123,7 +123,7 @@ The registry refuses the archive unless all of these hold:
 6. The version is higher than every published version of the same series, including yanked ones. Older series can still get new versions.
 7. The changes from the newest version of the series that is not yanked or removed are compatible (`compat`).
 
-Every problem found is returned, not only the first. `charasprite-cli publish --dry-run` makes the same checks locally, without a token. The registry repeats them, because it cannot trust the client.
+Every problem found is returned, not only the first. `charasprite-cli publish --dry-run` makes the same checks locally, without a token, and shows the files that go into the archive, those left out, its size and both hashes. The registry repeats them, because it cannot trust the client.
 
 The archive is stored before the version is recorded, so a version never points to a missing archive. The version is recorded only if the series has not changed since step 7. Otherwise the checks are made again, so that two uploads at the same time cannot both pass.
 
@@ -188,7 +188,6 @@ It is sorted by ID and version, and is committed with the project. Committing `p
 | `add <package>[@<version>]` | Adds to `dependencies`, with the newest version if none is given, and installs |
 | `remove <package>` | The reverse of `add` |
 | `update [<package>...]` | Moves to the newest versions of the same series |
-| `pack <folder> [<output>]` | Makes an archive without publishing it. Checks only the syntax and the names of the files |
 | `publish <folder> [--dry-run]` | Checks and publishes |
 | `yank`, `unyank <package>@<version>` | |
 | `login`, `logout` | Saves or forgets a token. `login` checks it first |
@@ -304,7 +303,7 @@ An unknown field is an error, so new fields must be added before the first relea
 
 ### Order
 
-1. `package`: archives and hashes, with `pack`
+1. `package`: archives and hashes
 2. `registry-api`, and `install` against an index and archives in a local folder
 3. `registry` with accounts made on the server: namespaces, publishing, yanking
 4. `registry-client`, and `login`, `publish` and `yank` in the CLI

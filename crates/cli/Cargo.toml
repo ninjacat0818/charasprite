@@ -5,5 +5,4 @@ edition.workspace = true
 
 [dependencies]
 charasprite.workspace = true
-charasprite-package.workspace = true
 clap.workspace = true
