@@ -4,10 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "charasprite-package"
+name = "charapack"
 path = "src/main.rs"
-# The documentation would have the same name as that of the library
-doc = false
 
 [dependencies]
 charasprite.workspace = true

@@ -36,7 +36,7 @@ impl Packages {
 }
 
 fn run(dir: &Path, args: &[&str]) -> (bool, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_charasprite-package"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_charapack"));
     let output = command.args(args).current_dir(dir).output().unwrap();
     let text = |bytes| String::from_utf8(bytes).unwrap();
     let success = output.status.success();

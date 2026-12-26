@@ -70,7 +70,7 @@ impl PackageFiles {
         ContentHash::of(self.iter())
     }
 
-    /// The usual file name of the archive, such as `alice-winter-clothes-1.2.0.charapkg`.
+    /// The usual file name of the archive, such as `alice-winter-clothes-1.2.0.charapack`.
     pub fn archive_name(&self) -> String {
         let (id, version) = (&self.manifest.id, self.manifest.version);
         let (namespace, name) = (id.namespace(), id.name());
