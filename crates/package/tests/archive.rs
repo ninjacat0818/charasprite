@@ -100,7 +100,7 @@ fn hashes_are_as_specified() {
         Checksum::of(b"abc").to_string(),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
-    assert_eq!(files.archive_name(), "alice-clothes-1.2.0.charapkg");
+    assert_eq!(files.archive_name(), "alice-clothes-1.2.0.charapack");
 }
 
 #[test]

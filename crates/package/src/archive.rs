@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Extension of the file name of an archive.
-pub const EXTENSION: &str = "charapkg";
+pub const EXTENSION: &str = "charapack";
 /// Bytes in an archive.
 pub const ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
 /// Bytes in an archive after decompression, headers included.

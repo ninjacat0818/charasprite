@@ -21,7 +21,7 @@ Archives (chapter 2) are implemented in `crates/package`, and `check` and `compa
 
 ## 2. Archives
 
-An archive is a gzip-compressed tar with the extension `.charapkg`, such as `alice-winter-clothes-1.2.0.charapkg`. Its paths start at the folder of the package, so `chara-package.yaml` is at the top.
+An archive is a gzip-compressed tar with the extension `.charapack`, such as `alice-winter-clothes-1.2.0.charapack`. Its paths start at the folder of the package, so `chara-package.yaml` is at the top.
 
 It contains only these files:
 
@@ -123,13 +123,13 @@ The registry refuses the archive unless all of these hold:
 6. The version is higher than every published version of the same series, including yanked ones. Older series can still get new versions.
 7. The changes from the newest version of the series that is not yanked or removed are compatible (`compat`).
 
-Every problem found is returned, not only the first. `charasprite-package publish --dry-run` makes the same checks locally, without a token, and shows the files that go into the archive, those left out, its size and both hashes. The registry repeats them, because it cannot trust the client.
+Every problem found is returned, not only the first. `charapack publish --dry-run` makes the same checks locally, without a token, and shows the files that go into the archive, those left out, its size and both hashes. The registry repeats them, because it cannot trust the client.
 
 The archive is stored before the version is recorded, so a version never points to a missing archive. The version is recorded only if the series has not changed since step 7. Otherwise the checks are made again, so that two uploads at the same time cannot both pass.
 
 ### Commands
 
-Authors of packages use the program `charasprite-package`. It is separate from `chara`, which is for projects, so that a program that is given a token in CI does nothing else, and changes to drawing and installing do not affect it. No command is in both, except that each has a `check` for its own files.
+Authors of packages use the program `charapack`. It is separate from `chara`, which is for projects, so that a program that is given a token in CI does nothing else, and changes to drawing and installing do not affect it. No command is in both, except that each has a `check` for its own files.
 
 | Command | |
 |---|---|
@@ -218,7 +218,7 @@ Bodies are JSON, except archives, which are sent and received as they are. Chang
 | Method | Path | |
 |---|---|---|
 | `GET` | `/index/@{namespace}/{package}.json` | Index of the package |
-| `GET` | `/archives/{checksum}.charapkg` | Archive |
+| `GET` | `/archives/{checksum}.charapack` | Archive |
 | `GET` | `/api/v1/packages?q=&kind=&rig=&page=` | Search |
 | `GET` | `/api/v1/packages/@{namespace}/{package}` | Details: description, members, sizes, dates, publishers |
 | `PUT` | `/api/v1/packages` | Publish an archive |
@@ -288,7 +288,7 @@ READMEs come from anyone, so scripts and raw HTML in them are not shown.
 | `package` | Making and reading archives, hashes | `format`. No server, network or GUI |
 | `registry-api` | Types and paths of the API | `package` |
 | `registry-client` | Calling the API | `registry-api` |
-| `package-cli` | The program `charasprite-package`. Not part of `package`, because `registry-client` depends on that, and the server would get what only the program needs | `package`, `registry-client`, `charasprite` |
+| `package-cli` | The program `charapack`. Not part of `package`, because `registry-client` depends on that, and the server would get what only the program needs | `package`, `registry-client`, `charasprite` |
 | `install` | Choosing versions, lockfile, cache, `packages/`. Choosing is separate from input and output, so it can be tested alone | `registry-client` |
 | `registry` | Server | `registry-api`, `charasprite` |
 

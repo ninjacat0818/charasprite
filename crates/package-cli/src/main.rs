@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 
 /// Checks charasprite packages before they are published.
 #[derive(Debug, Parser)]
-#[command(name = "charasprite-package", version)]
+#[command(name = "charapack", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
