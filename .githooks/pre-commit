@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses commits on main, and staged Rust files that are not formatted. Turned on by
+# `cargo xtask setup`; `git commit --no-verify` skips it.
+exec cargo --quiet xtask pre-commit
