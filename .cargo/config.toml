@@ -1,0 +1,3 @@
+# `cargo xtask ...`: checks of commits, branches and pull requests, see crates/xtask.
+[alias]
+xtask = "run --package xtask --"

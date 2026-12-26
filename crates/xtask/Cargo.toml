@@ -1,0 +1,12 @@
+[package]
+name = "xtask"
+description = "Checks of commits, branches and pull requests (`cargo xtask`)"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
