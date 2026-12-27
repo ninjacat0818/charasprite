@@ -29,7 +29,10 @@ enum Command {
     Compat {
         /// Folder of the published version.
         old: PathBuf,
-        /// Folder of the new version.
+        /// Folder of the new version, such as packages/@alice/clothes/1.
+        ///
+        /// Its dependencies are read from the same packages/ folder. They are needed only if
+        /// art was removed for some poses.
         new: PathBuf,
     },
 }
@@ -104,7 +107,13 @@ fn misplaced(folder: &Path) -> String {
 
 fn compare(old: &Path, new: &Path) -> Result<()> {
     let read = |path: &Path| PackageData::read(path).map_err(|problems| lines(&problems));
-    let breaking = compat::package(&read(old)?, &read(new)?);
+    let (old, data) = (read(old)?, read(new)?);
+    // Outside `packages/`, there are no dependencies to read
+    let library = match locate(new) {
+        Ok((packages, name)) if name.starts_with('@') => Library::load(packages)?,
+        _ => Library::default(),
+    };
+    let breaking = compat::package(&old, &data, &library);
     if breaking.is_empty() {
         println!("the version bump fits the changes");
         return Ok(());

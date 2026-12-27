@@ -847,7 +847,7 @@ fn check_use(drawing: &Drawing, used: Use) -> Result<(), String> {
 }
 
 /// The positions that are not empty in one frame.
-fn solid(drawings: &Drawings, pictures: &[&Picture], frame: u32) -> BTreeSet<Point> {
+pub(crate) fn solid(drawings: &Drawings, pictures: &[&Picture], frame: u32) -> BTreeSet<Point> {
     let shown = pictures.iter().filter_map(|picture| {
         let frames = picture.frames()?;
         let drawings = drawings.get(&frames.name)?;

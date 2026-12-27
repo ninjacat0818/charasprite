@@ -219,7 +219,7 @@ fn a_new_series_may_break_anything() {
     let copy = two_generations();
     let compare = |old: &str, new: &str| {
         let [old, new] = [old, new].map(|dir| PackageData::read(&copy.path(dir)).unwrap());
-        compat::package(&old, &new)
+        compat::package(&old, &new, &copy.load())
     };
     let changes = compare("@charasprite/base/0.1", "@charasprite/base/0.2");
     assert_eq!(changes, Vec::<String>::new());

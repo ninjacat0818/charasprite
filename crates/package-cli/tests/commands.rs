@@ -141,3 +141,23 @@ fn compat_needs_a_version_bump() {
     let (ok, _, errors) = new.run(&args);
     assert!(ok, "{errors}");
 }
+
+#[test]
+fn compat_reads_the_dependencies_next_to_the_new_version() {
+    let (old, new) = (Packages::new(), Packages::new());
+    let old = old.path(STARTER);
+    let args = ["compat", old.to_str().unwrap(), STARTER];
+    let manifest = format!("{STARTER}/chara-package.yaml");
+    new.replace(&manifest, "version: \"0.1.0\"", "version: \"0.1.1\"");
+    // Renamed in every place, as if `sit` was replaced by another pose
+    let pants = format!("{STARTER}/components/pants.chara-component.yaml");
+    new.replace(&pants, "sit:", "run:");
+    let (ok, _, errors) = new.run(&args);
+    assert!(!ok);
+    assert!(errors.contains("pose `sit` removed"), "{errors}");
+    // The rig is in this package
+    fs::remove_dir_all(new.path(BASE)).unwrap();
+    let (ok, _, errors) = new.run(&args);
+    assert!(!ok);
+    assert!(errors.contains("cannot be checked"), "{errors}");
+}

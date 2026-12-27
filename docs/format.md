@@ -88,10 +88,10 @@ dependencies: {"@charasprite/base": "1.0.0", "@bob/bodies": "2.1.0"}  # lowest v
 | Version to raise | Change |
 |---|---|
 | Patch | Fixes to mistakes in art or descriptions |
-| Minor | Added IDs, and compatible additions to rigs, views and areas |
-| Major | Breaking changes: removal of published IDs, incompatible changes to rigs, views and areas, and moving a package in `dependencies` to another series |
+| Minor | Added IDs, and compatible additions to rigs, views, components and extra art |
+| Major | Breaking changes: removal of published IDs, incompatible changes to rigs, views, shapes, components and extra art, and moving a package in `dependencies` to another series |
 
-Chapter 3 defines which changes to rigs and views are compatible, and chapter 5 does so for areas.
+Chapter 3 defines which changes to rigs and views are compatible, chapter 5 does so for shapes and areas, and chapter 6 for the rest of components and for extra art.
 
 Versions that stay compatible with each other form a **series**.
 
@@ -101,6 +101,7 @@ Versions that stay compatible with each other form a **series**.
 | Before `1.0.0` | `0` and the minor version. `0.3.1` is in `0.3`. These are prototypes, so raising the minor version may break anything |
 
 - `dependencies` gives the lowest version needed. It is satisfied by that version or any later one in the same series.
+- The package must work with that lowest version, not only with the newest. If it uses something that was added in 1.3.0, it asks for at least 1.3.0. A project can keep an older version for as long as it satisfies everyone, so a version that is too low breaks there.
 - Different series of one package are treated as different packages. They can be loaded together, and the same ID refers to different data in each of them.
 - A package can depend on only one series of another package, and cannot depend on itself.
 - A project also uses only one series of each package, so all of its characters move to a new series together.
@@ -623,6 +624,18 @@ rig: "@charasprite/base/humanoid"
 kind: head
 ```
 
+Components of other packages that satisfy a shape must match its templates (chapter 10). Within the same series, changes to a shape therefore follow these rules.
+
+| Change | Compatible |
+|---|---|
+| Changing `rig` or `kind` | No |
+| Adding a template, for any view, pose or direction | No. Components drawn without it may not match |
+| Changing the outline of a template | No. Components that matched it no longer do |
+| Removing a template | Yes. Less is checked |
+
+- Templates are compared by the outline on the canvas in each frame. Renaming their drawings, or cutting them differently with another `at`, is not a change.
+- Decide the templates before publishing a shape. To add or correct one later, publish a new shape with another ID, or a new series.
+
 ### Areas
 
 An **area** is a part of a component with one meaning and one color, such as the outline, the cloth or the buttons.
@@ -896,6 +909,32 @@ art:
 - The package's `dependencies` lists the packages of the component and the view.
 - It can also provide alternative art for a view that the original component already has.
 
+### Compatible changes to components
+
+Looks and the extra art of other packages refer to a component, and its author cannot see or fix them. Within the same series, every look that was valid must therefore stay valid and drawable, in the same poses. How it looks can change.
+
+| Change to a component | Compatible |
+|---|---|
+| Changing `rig` or `kind` | No. It no longer fits the slots it is in, and extra art was drawn for its kind |
+| Changing the `tier` of `wear` | No. The order in the slot becomes wrong |
+| Adding to the `regions` of `wear` | No. It can conflict with what is worn with it |
+| Removing from the `regions` of `wear` | Yes |
+| Changing `areas` | As in chapter 5 |
+| Adding to the end of `shapes` | Yes |
+| Any other change to `shapes`: removing, reordering, or adding before an existing one | No. What is worn over it uses other art, or has none |
+| Adding a view, or art for another shape in a view | Yes |
+| Removing a view, or the art for a shape in a view | No. It can no longer be drawn there |
+| Adding a pose to the art | Yes |
+| Removing a pose from the art of a `by_pose` component | No. The whole character falls back to another pose (chapter 3) |
+| Removing a pose from the art of other components | Yes. `default_pose` is drawn instead |
+| Changing drawings, `parts`, `states`, `covers` or `offsets` in other ways | Yes. Only the appearance changes |
+| Changing `license` or `credits` | Yes. Versions already published keep theirs |
+
+For extra art, changing `component` or `view` is not compatible, because looks choose it for that component and view. Its `art` follows the same rules as the art of a component in one view.
+
+- Art is compared for each view and shape, not by its place in the list. Moving a shape to another item of the list is compatible if the shape still has the same poses.
+- A tool can determine all of these by comparing the two versions. It cannot tell whether a component still shows the same thing. Turning a coat into a dress under the same ID changes its meaning, and is not allowed either (chapter 1).
+
 ### Writing art
 
 | Form | Kinds that use it |
@@ -953,7 +992,7 @@ pixels        shade         cast
 - `at` applies to all three files. If a cast shadow extends to the left of or above the pixels, add empty columns or rows to the pixels and the shade so that the corners match.
 - A folder without a YAML file of the same name next to it is an error.
 - Folders use the same characters as names in IDs. The recommended folder is `<pose>/<direction>`, as in `walk/down`. Where a pose and direction has more drawings, such as for a state or a mask, put them in a folder inside it, as in `stand/down/pressed` and `stand/down/mask`. This is only a recommendation: `name` is always written, and can point to any folder of the file.
-- Drawings have no ID and can be renamed or changed freely, so they are not part of the compatibility of a package.
+- Drawings have no ID and can be renamed or changed freely, so they are not part of the compatibility of a package. The exception is the outlines of templates (chapter 5).
 
 Each file is a **grid**: one character per pixel and one line per row, with nothing else in the file.
 Write only the part that is drawn, without empty rows and columns around it.
@@ -1163,9 +1202,10 @@ Each step is darker and slightly closer to blue. For example, `#B34F5C` becomes 
 | | It references only data in itself and in the packages listed directly in `dependencies` |
 | | The `id` and the series of `version` in `chara-package.yaml` match the folder path under `packages/` |
 | | Except in `chara-package.yaml`, `id` contains only a name and matches the file name, and the file name ends as its folder requires, such as `.chara-component.yaml` in `components/` |
+| Lowest versions | The package is also valid with the lowest versions that satisfy `dependencies`. Checked by a tool before publishing ([`registry.md`](registry.md), chapter 5), not when loading |
 | File | Paths do not leave the package (`..`, absolute paths, links) |
 | | File sizes, the number of files and the tree depth are within limits |
-| Update | Compared with the published version of the same series, no IDs are removed, changes to rigs, views and areas are compatible, the `rig` and `kind` of shapes stay the same, and packages in `dependencies` stay in the same series. Checked by a tool before publishing, not when loading |
+| Update | Compared with the published version of the same series, no IDs are removed, changes to rigs, views, shapes, components and extra art are compatible, and packages in `dependencies` stay in the same series. Checked by a tool before publishing, not when loading |
 | Rig | Everything referred to by name exists |
 | | The names of poses, shared colors, tiers, regions, kinds, slots and states use only lowercase ASCII letters, digits, `-` and `_` |
 | | Required slots are not circular |
@@ -1228,7 +1268,8 @@ Compatible additions are possible after publishing. Removals, renames and change
 | Data | What to settle |
 |---|---|
 | Rig | `root`, `head`, `One` slots, poses without `fallback`, the order of tiers, and the `by_pose` and `fits` settings |
-| Component | The index and name of each area |
+| Shape | `kind`, and every template |
+| Component | `kind`, the tier and regions, the order of `shapes`, and the index and name of each area |
 | View | Directions other than `Mirror`, the order of existing layers, `canvas`, `ground`, `neck`, the positions of `anchors`, frame counts, `omits`, and `default_pose_only` |
 
 Kinds, slots, tiers, regions, states, shared colors and poses with `fallback` can be added later, so add them when they are needed.
