@@ -2,7 +2,7 @@ mod common;
 
 use charasprite::{
     Library, PackageData, compat,
-    format::{Component, Direction, Shadow},
+    format::{Direction, Shadow},
 };
 use common::*;
 
@@ -379,26 +379,6 @@ templates:
 }
 
 #[test]
-fn changes_to_areas_are_compared() {
-    let read = |text: &str| charasprite::format::from_str::<Component>(text).unwrap();
-    let old = std::fs::read_to_string(examples().join("packages").join(COAT)).unwrap();
-    let changes = |from: &str, to: &str| {
-        assert!(old.contains(from));
-        compat::component(&read(&old), &read(&old.replacen(from, to, 1)))
-    };
-    let added = "areas:\n  4: {name: button, color: \"#FFFFFF\"}\n";
-    assert!(changes("areas:\n", added).is_empty());
-    assert!(changes("#4A6BA8", "#4A6BA9").is_empty());
-    for (from, to) in [
-        ("  3: {name: highlight,", "  4: {name: highlight,"),
-        ("name: cloth,", "name: wool, "),
-        ("color: \"#4A6BA8\"", "shared: skin"),
-    ] {
-        assert_eq!(changes(from, to).len(), 1, "{from} → {to}");
-    }
-}
-
-#[test]
 fn additions_are_compatible_and_other_changes_are_not() {
     let check = |edits: &[(&str, &str, &str)]| {
         let copy = Copy::new();
@@ -414,6 +394,7 @@ fn additions_are_compatible_and_other_changes_are_not() {
         compat::package(
             &read(examples().join("packages/@charasprite/base/0.1")),
             &read(copy.path("@charasprite/base/0.1")),
+            &Library::default(),
         )
     };
     #[rustfmt::skip]

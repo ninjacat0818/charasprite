@@ -8,12 +8,18 @@ use std::{
     fmt::Display,
 };
 
-use charasprite_format::{Component, Count, DirectionDef, Kind, Map, Rig, View};
+use charasprite_format::{
+    Art, ArtDef, Component, Count, DataId, DirectionDef, ExtraArt, Kind, Map, Picture, Rig, Shape,
+    View,
+};
 
-use crate::PackageData;
+use crate::{Drawings, Library, PackageData, limits, validate::solid};
 
 /// Changes that the version bump does not allow. If empty, the package can be published as is.
-pub fn package(old: &PackageData, new: &PackageData) -> Vec<String> {
+///
+/// `library` has the dependencies of `new`. They are needed only if art lost a pose, because the
+/// rig decides whether that is allowed.
+pub fn package(old: &PackageData, new: &PackageData, library: &Library) -> Vec<String> {
     let mut found = Vec::new();
     let (before, after) = (old.manifest.version, new.manifest.version);
     if old.manifest.id != new.manifest.id {
@@ -60,19 +66,33 @@ pub fn package(old: &PackageData, new: &PackageData) -> Vec<String> {
             );
         }
     }
+    let old_drawings = |name: &str| old.drawings("shapes", name);
+    let new_drawings = |name: &str| new.drawings("shapes", name);
     for (name, old) in &old.shapes {
-        if let Some(new) = new.shapes.get(name)
-            && (&old.rig, &old.kind) != (&new.rig, &new.kind)
-        {
-            found.push(format!("shapes/{name}: `rig` or `kind` changed"));
+        if let Some(new) = new.shapes.get(name) {
+            found.extend(
+                shape((old, old_drawings(name)), (new, new_drawings(name)))
+                    .into_iter()
+                    .map(|m| format!("shapes/{name}: {m}")),
+            );
         }
     }
+    let packages = Packages { new, library };
     for (name, old) in &old.components {
         if let Some(new) = new.components.get(name) {
             found.extend(
-                component(old, new)
+                component(old, new, &packages)
                     .into_iter()
                     .map(|m| format!("components/{name}: {m}")),
+            );
+        }
+    }
+    for (name, old) in &old.arts {
+        if let Some(new) = new.arts.get(name) {
+            found.extend(
+                extra_art(old, new, &packages)
+                    .into_iter()
+                    .map(|m| format!("arts/{name}: {m}")),
             );
         }
     }
@@ -204,9 +224,107 @@ fn kind(changes: &mut Changes, name: &str, old: &Kind, new: &Kind) {
     );
 }
 
-/// Extra art refers to areas by index, and characters by name.
-pub fn component(old: &Component, new: &Component) -> Vec<String> {
+/// Where to find what the new version refers to.
+struct Packages<'a> {
+    new: &'a PackageData,
+    library: &'a Library,
+}
+
+impl<'a> Packages<'a> {
+    fn find<T>(
+        &self,
+        id: &DataId,
+        data: impl Fn(&'a PackageData) -> &'a BTreeMap<String, T>,
+    ) -> Option<&'a T> {
+        let manifest = &self.new.manifest;
+        let package = id.package();
+        let package = if package.without_series() == manifest.id {
+            self.new
+        } else if package.series().is_some() {
+            self.library.package(package)?
+        } else {
+            let version = manifest.dependencies.get(package)?;
+            self.library.package(&package.at(version.series()))?
+        };
+        data(package).get(id.name())
+    }
+
+    fn kind(&self, component: &Component) -> Option<&'a Kind> {
+        let rig = self.find(&component.rig, |p| &p.rigs)?;
+        rig.kinds.get(&component.kind)
+    }
+}
+
+/// Components of other packages must match the templates.
+fn shape(
+    (old, old_drawings): (&Shape, &Drawings),
+    (new, new_drawings): (&Shape, &Drawings),
+) -> Vec<String> {
     let mut changes = Changes::default();
+    changes.same("rig", &old.rig, &new.rig);
+    changes.same("kind", &old.kind, &new.kind);
+    for (view, poses) in &new.templates {
+        for (pose, directions) in poses {
+            for (direction, new) in directions {
+                let what = format!("template of `{pose}`, `{direction}` for `{view}`");
+                let before = old.templates.get(view).and_then(|poses| poses.get(pose));
+                let Some(old) = before.and_then(|directions| directions.get(direction)) else {
+                    changes.0.push(format!("{what}: added"));
+                    continue;
+                };
+                let frames = frames(old, old_drawings).max(frames(new, new_drawings));
+                let same = (0..frames.min(limits::FRAMES)).all(|frame| {
+                    solid(old_drawings, &[old], frame) == solid(new_drawings, &[new], frame)
+                });
+                if !same {
+                    changes.0.push(format!("{what}: outline changed"));
+                }
+            }
+        }
+    }
+    changes.0
+}
+
+/// How many frames a picture tells apart. Its lists have one item for each frame of the pose, or
+/// a single one for all of them.
+fn frames(picture: &Picture, drawings: &Drawings) -> u32 {
+    let Some(frames) = picture.frames() else {
+        return 1;
+    };
+    let numbers = match &frames.order {
+        Some(order) => order.len(),
+        None => drawings.get(&frames.name).map_or(1, Vec::len),
+    };
+    u32::try_from(numbers.max(frames.at.len())).unwrap_or(u32::MAX)
+}
+
+/// Looks must stay valid and drawable, in the same poses.
+fn component(old: &Component, new: &Component, packages: &Packages) -> Vec<String> {
+    let mut changes = Changes::default();
+    changes.same("rig", &old.rig, &new.rig);
+    changes.same("kind", &old.kind, &new.kind);
+    match (&old.wear, &new.wear) {
+        (Some(old), Some(new)) => {
+            changes.same("`tier` of `wear`", &old.tier, &new.tier);
+            for region in new.regions.iter().filter(|r| !old.regions.contains(r)) {
+                let message = format!("region `{region}`: added to `wear`");
+                changes.0.push(message);
+            }
+        }
+        (old, new) => changes.same("wear", old, new),
+    }
+    // The first shape with matching art is used
+    if !new.shapes.starts_with(&old.shapes) {
+        let message = "`shapes`: removed, reordered, or added before an existing one";
+        changes.0.push(message.to_owned());
+    }
+    for (view, old) in &old.views {
+        match new.views.get(view) {
+            Some(art) => changes.art(view, old, art, packages, || packages.kind(new)),
+            None => changes.0.push(format!("view `{view}`: removed")),
+        }
+    }
+    // Extra art refers to areas by index, and looks by name
     for (index, old) in &old.areas {
         match new.areas.get(index) {
             Some(new) => {
@@ -221,6 +339,87 @@ pub fn component(old: &Component, new: &Component) -> Vec<String> {
         }
     }
     changes.0
+}
+
+/// Looks choose it for a component and a view.
+fn extra_art(old: &ExtraArt, new: &ExtraArt, packages: &Packages) -> Vec<String> {
+    let mut changes = Changes::default();
+    changes.same("component", &old.component, &new.component);
+    changes.same("view", &old.view, &new.view);
+    if changes.0.is_empty() {
+        changes.art(&new.view, &old.art, &new.art, packages, || {
+            packages.kind(packages.find(&new.component, |p| &p.components)?)
+        });
+    }
+    changes.0
+}
+
+impl Changes {
+    /// Compares the art for one view, for each shape and not by the place in the list.
+    fn art<'a>(
+        &mut self,
+        view: &DataId,
+        old: &Art,
+        new: &Art,
+        packages: &Packages<'a>,
+        kind: impl Fn() -> Option<&'a Kind>,
+    ) {
+        let after = by_shape(new);
+        for (shape, old) in by_shape(old) {
+            let mut what = format!("view `{view}`");
+            if let Some(shape) = shape {
+                what = format!("{what}, shape `{shape}`");
+            }
+            let Some(new) = after.get(&shape) else {
+                self.0.push(format!("{what}: art removed"));
+                continue;
+            };
+            if !may_lose_poses(old, new) {
+                continue;
+            }
+            let found = kind().zip(packages.find(view, |p| &p.views));
+            let Some((kind, view)) = found else {
+                let message = "has art for fewer poses, which cannot be checked without the \
+                               packages of the rig, the view and the component";
+                self.0.push(format!("{what}: {message}"));
+                continue;
+            };
+            // Other kinds use `default_pose` only for themselves
+            if !kind.by_pose {
+                continue;
+            }
+            for pose in view.poses.keys() {
+                if supports(old, pose) && !supports(new, pose) {
+                    self.0.push(format!("{what}: pose `{pose}` removed"));
+                }
+            }
+        }
+    }
+}
+
+/// The art for each shape. Art of kinds without `fits` has no shape.
+fn by_shape<'a>(art: &'a Art) -> BTreeMap<Option<&'a DataId>, &'a ArtDef> {
+    match art {
+        Art::Common(def) => [(None, def)].into(),
+        Art::ByShape(defs) => {
+            let shapes = |def: &'a ArtDef| def.shapes.iter().map(move |shape| (Some(shape), def));
+            defs.iter().flat_map(shapes).collect()
+        }
+    }
+}
+
+/// Whether the whole character can be drawn in the pose, as far as this art decides it. Art
+/// without parts has nothing to draw, so it supports every pose.
+fn supports(def: &ArtDef, pose: &str) -> bool {
+    def.parts.iter().all(|part| part.art.contains_key(pose))
+}
+
+/// Whether some pose may be missing, judged without the rig and the view.
+fn may_lose_poses(old: &ArtDef, new: &ArtDef) -> bool {
+    match old.parts.first() {
+        Some(part) => (part.art.keys()).any(|pose| supports(old, pose) && !supports(new, pose)),
+        None => !new.parts.is_empty(),
+    }
 }
 
 pub fn view(old: &View, new: &View) -> Vec<String> {
